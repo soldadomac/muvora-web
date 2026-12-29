@@ -886,21 +886,60 @@ useEffect(() => {
     setActiveTab('Início');
   }
 
-  function handleLogoPress() {
-    const now = Date.now();
+  
+async function handleLogoPress() {
+  const now = Date.now();
 
-    if (now - lastLogoTap.current < 500) {
+  if (now - lastLogoTap.current < 500) {
+    lastLogoTap.current = 0;
+
+    try {
+      const { data: userData, error: userError } =
+        await supabase.auth.getUser();
+
+      if (userError) throw userError;
+
+      if (!userData?.user) {
+        Alert.alert(
+          'Acesso restrito',
+          'Entre na sua conta para continuar.'
+        );
+        return;
+      }
+
+      const { data: isAdmin, error: adminError } =
+        await supabase.rpc('muvora_is_admin');
+
+      if (adminError) throw adminError;
+
+      if (isAdmin !== true) {
+        Alert.alert(
+          'Acesso restrito',
+          'Sua conta não tem autorização para acessar o painel administrativo.'
+        );
+        return;
+      }
+
       setPage('admin');
       setSelectedGroup(null);
       setSelectedProduct(null);
       setSelectedModuleCategory('');
       setActiveTab('Início');
-      lastLogoTap.current = 0;
-      return;
+
+    } catch (error) {
+      Alert.alert(
+        'Erro de autorização',
+        error?.message ||
+          'Não foi possível verificar sua permissão administrativa.'
+      );
     }
 
-    lastLogoTap.current = now;
+    return;
   }
+
+  lastLogoTap.current = now;
+}
+
 
   function openGroup(group) {
     setSelectedGroup(group);
