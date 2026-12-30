@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, TextInput, ScrollView, Pressable,
-  StyleSheet, SafeAreaView, StatusBar, Alert, Image, Linking
+  StyleSheet, SafeAreaView, StatusBar, Alert, Image, Linking, Platform
 } from 'react-native';
 
 import * as ImagePicker from 'expo-image-picker';
@@ -794,8 +794,48 @@ async function handleLogout() {
 
       setProductCoordinates(coords);
 
-      const places = await Location.reverseGeocodeAsync(coords);
-      const place = places?.[0];
+      let place = null;
+      let formattedAddressFromProvider = '';
+
+      if (Platform.OS === 'web') {
+        // expo-location não oferece reverse geocoding no navegador (Web).
+        // No site publicado, consultar Photon/OSM para converter as coordenadas em endereço.
+        const reverseUrl = new URL('https://photon.komoot.io/reverse');
+        reverseUrl.searchParams.set('lat', String(coords.latitude));
+        reverseUrl.searchParams.set('lon', String(coords.longitude));
+        reverseUrl.searchParams.set('lang', 'pt');
+
+        const response = await fetch(reverseUrl.toString());
+        if (!response.ok) {
+          throw new Error(`O serviço de endereços respondeu com erro (${response.status}).`);
+        }
+
+        const result = await response.json();
+        const properties = result?.features?.[0]?.properties;
+        if (properties) {
+          place = {
+            street: properties.street || properties.name || '',
+            streetNumber: properties.housenumber || '',
+            postalCode: properties.postcode || '',
+            district: properties.district || properties.suburb || properties.locality || '',
+            city: properties.city || properties.town || properties.village || properties.county || '',
+            region: properties.state || ''
+          };
+          formattedAddressFromProvider = [
+            properties.name,
+            properties.housenumber,
+            properties.street,
+            properties.district || properties.suburb,
+            properties.city || properties.town || properties.village,
+            properties.state,
+            properties.postcode,
+            properties.country
+          ].filter(Boolean).join(', ');
+        }
+      } else {
+        const places = await Location.reverseGeocodeAsync(coords);
+        place = places?.[0] || null;
+      }
 
       if (!place) {
         Alert.alert(
@@ -807,7 +847,7 @@ async function handleLogout() {
 
       // O Android também pode devolver o endereço completo em formattedAddress,
       // mesmo quando rua, número ou CEP vêm separados como null.
-      const formattedAddress = String(place.formattedAddress || '').trim();
+      const formattedAddress = String(place.formattedAddress || formattedAddressFromProvider || '').trim();
       const formattedParts = formattedAddress
         .split(',')
         .map(part => part.trim())
