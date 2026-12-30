@@ -962,6 +962,7 @@ async function handleLogout() {
   const [businessHours, setBusinessHours] = useState([]);
   const [businessExceptions, setBusinessExceptions] = useState([]);
   const [businessInventory, setBusinessInventory] = useState([]);
+  const [businessAppointments, setBusinessAppointments] = useState([]);
   const [businessAddressForm, setBusinessAddressForm] = useState({});
   const [businessStaffForm, setBusinessStaffForm] = useState({ full_name: '', role_title: '' });
   const [businessServiceForm, setBusinessServiceForm] = useState({ name: '', description: '', price: '', duration_minutes: '30' });
@@ -6005,7 +6006,8 @@ async function handleLogoPress() {
         supabase.from('business_services').select('*').eq('store_id', business.id).order('name'),
         supabase.from('business_working_hours').select('*').eq('store_id', business.id).is('staff_id', null).order('weekday'),
         supabase.from('business_schedule_exceptions').select('*').eq('store_id', business.id).is('staff_id', null).order('exception_date'),
-        supabase.from('business_inventory').select('*').eq('store_id', business.id).order('name')
+        supabase.from('business_inventory').select('*').eq('store_id', business.id).order('name'),
+        supabase.from('business_appointments').select('*').eq('store_id', business.id).in('status', ['pending','confirmed']).gte('starts_at', new Date().toISOString()).order('starts_at').limit(100)
       ]);
       results.forEach(result => { if (result.error) throw result.error; });
       let store = results[0].data;
@@ -6027,6 +6029,7 @@ async function handleLogoPress() {
       setBusinessHours(results[3].data || []);
       setBusinessExceptions(results[4].data || []);
       setBusinessInventory(results[5].data || []);
+      setBusinessAppointments(results[6].data || []);
       if (results[3].data?.length) setBusinessHoursDraft(current => current.map(day => {
         const saved = results[3].data.find(item => Number(item.weekday) === day.weekday);
         return saved ? { ...day, ...saved } : day;
@@ -6202,6 +6205,17 @@ async function handleLogoPress() {
     finally { setBusinessSaving(false); }
   }
 
+  async function cancelBusinessAppointment(appointment) {
+    Alert.alert('Cancelar agendamento?', 'O horário será liberado novamente para outros clientes.', [
+      { text: 'Manter', style: 'cancel' },
+      { text: 'Cancelar reserva', style: 'destructive', onPress: async () => {
+        const { error } = await supabase.from('business_appointments').update({ status: 'cancelled' }).eq('id', appointment.id).eq('store_id', selectedBusiness.id);
+        if (error) Alert.alert('Não foi possível cancelar', error.message);
+        else setBusinessAppointments(current => current.filter(item => item.id !== appointment.id));
+      }}
+    ]);
+  }
+
   async function saveBusinessInventory() {
     if (!businessInventoryForm.name.trim()) { Alert.alert('Informe o produto', 'Digite o nome do produto.'); return; }
     try {
@@ -6285,6 +6299,19 @@ async function handleLogoPress() {
         {!day.is_day_off&&<View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}>{businessInput('Início intervalo',day.break_starts_at,v=>updateBusinessHour(day.weekday,'break_starts_at',v),'12:00')}</View><View style={{flex:1}}>{businessInput('Fim intervalo',day.break_ends_at,v=>updateBusinessHour(day.weekday,'break_ends_at',v),'13:00')}</View></View>}
       </View>)}
       <Pressable disabled={businessSaving} style={styles.primaryButton} onPress={saveBusinessHours}><Text style={styles.primaryButtonText}>Salvar horários da semana</Text></Pressable>
+
+      {businessSectionTitle('📆 Agendamentos recebidos', 'Reservas feitas pelos clientes diretamente pelo seu link.')}
+      {businessAppointments.length ? businessAppointments.map(item => {
+        const service = businessServices.find(value => value.id === item.service_id);
+        const when = new Date(item.starts_at).toLocaleString('pt-BR', { timeZone: selectedBusiness?.timezone || 'America/Porto_Velho', dateStyle: 'short', timeStyle: 'short' });
+        return <View key={item.id} style={styles.groupCard}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.groupName}>{item.customer_name || 'Cliente'} · {service?.name || 'Serviço'}</Text>
+            <Text style={styles.groupDescription}>{when} · {item.customer_phone || 'Sem WhatsApp'}</Text>
+          </View>
+          <Pressable onPress={() => cancelBusinessAppointment(item)}><Text style={{ color: '#FF9EAA', fontWeight: '900' }}>Cancelar</Text></Pressable>
+        </View>;
+      }) : <View style={styles.emptyCategory}><Text style={styles.emptyCategoryText}>Nenhum agendamento futuro recebido pelo link.</Text></View>}
 
       {businessSectionTitle('📅 Feriados, folgas e datas especiais','Data no formato AAAA-MM-DD.')}
       {businessInput('Data',businessExceptionForm.exception_date,v=>setBusinessExceptionForm(x=>({...x,exception_date:v})),'2027-01-01')}
