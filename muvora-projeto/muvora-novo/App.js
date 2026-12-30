@@ -128,6 +128,12 @@ const groups = [
   { id: 'wallet', name: 'Carteira', icon: '💳', desc: 'Pagamentos e movimentações' }
 ];
 
+const businessTypes = [
+  'Barbearia', 'Salão de beleza', 'Clínica', 'Estética',
+  'Manicure e pedicure', 'Oficina mecânica', 'Lavagem automotiva',
+  'Academia', 'Restaurante', 'Loja', 'Prestador de serviços', 'Outro'
+];
+
 const marketplaceCategories = [
   {
     name: 'Eletrônicos', icon: '📱',
@@ -933,6 +939,13 @@ async function handleLogout() {
   const [selectedGroup, setSelectedGroup] = useState(null);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedModuleCategory, setSelectedModuleCategory] = useState('');
+  const [myBusinesses, setMyBusinesses] = useState([]);
+  const [selectedBusiness, setSelectedBusiness] = useState(null);
+  const [businessSaving, setBusinessSaving] = useState(false);
+  const [businessForm, setBusinessForm] = useState({
+    business_type: 'Barbearia', name: '', contact_phone: '',
+    city: '', state: '', description: ''
+  });
 
   const [search, setSearch] = useState('');
   const [sellerType, setSellerType] = useState('Pessoa física');
@@ -3026,6 +3039,16 @@ async function handleLogoPress() {
           value={search}
           onChangeText={setSearch}
         />
+
+        <Pressable
+          onPress={openBusinessHub}
+          style={{ backgroundColor: '#173D3A', borderWidth: 1, borderColor: C.green, borderRadius: 18, padding: 18, marginBottom: 20 }}
+        >
+          <Text style={{ color: C.green, fontSize: 11, fontWeight: '900', letterSpacing: 1 }}>PARA EMPRESAS E PROFISSIONAIS</Text>
+          <Text style={{ color: C.white, fontSize: 21, fontWeight: '900', marginTop: 8 }}>🏢 MUVORA NEGÓCIOS</Text>
+          <Text style={{ color: '#D2E5E2', fontSize: 12, lineHeight: 18, marginTop: 6 }}>Crie o espaço da sua empresa, organize seus serviços e fique mais perto dos seus clientes.</Text>
+          <Text style={{ color: C.green, fontWeight: '900', marginTop: 13 }}>Conhecer e cadastrar meu negócio →</Text>
+        </Pressable>
 
         <View style={styles.banner}>
           <Text style={styles.bannerEyebrow}>MUVORA</Text>
@@ -5784,7 +5807,179 @@ async function handleLogoPress() {
     );
   }
 
+  async function openBusinessHub() {
+    setPage('businessHub');
+    try {
+      const { data, error } = await supabase
+        .from('stores')
+        .select('id,name,business_type,city,state,status,created_at')
+        .eq('owner_id', authUser.id)
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      setMyBusinesses(data || []);
+    } catch (error) {
+      Alert.alert('Não foi possível carregar', error.message || 'Tente novamente.');
+    }
+  }
+
+  function updateBusinessForm(field, value) {
+    setBusinessForm(current => ({ ...current, [field]: value }));
+  }
+
+  async function handleCreateBusiness() {
+    if (!businessForm.name.trim()) {
+      Alert.alert('Informe o nome', 'Digite o nome da empresa ou do seu negócio.');
+      return;
+    }
+    if (!businessForm.city.trim() || !businessForm.state.trim()) {
+      Alert.alert('Informe a localização', 'Preencha cidade e estado para continuar.');
+      return;
+    }
+    setBusinessSaving(true);
+    try {
+      const { data, error } = await supabase
+        .from('stores')
+        .insert({
+          owner_id: authUser.id,
+          name: businessForm.name.trim(),
+          business_type: businessForm.business_type,
+          contact_phone: businessForm.contact_phone.trim() || null,
+          city: businessForm.city.trim(),
+          state: businessForm.state.trim().toUpperCase(),
+          description: businessForm.description.trim() || null
+        })
+        .select('id,name,business_type,city,state,status,created_at')
+        .single();
+      if (error) throw error;
+      setSelectedBusiness(data);
+      setMyBusinesses(current => [data, ...current]);
+      setPage('businessCreated');
+    } catch (error) {
+      Alert.alert('Não foi possível cadastrar', error.message || 'Verifique os dados e tente novamente.');
+    } finally {
+      setBusinessSaving(false);
+    }
+  }
+
+  function renderBusinessHub() {
+    return (
+      <>
+        {header('MUVORA Negócios', 'Sua empresa dentro do MUVORA')}
+        <View style={styles.banner}>
+          <Text style={styles.bannerEyebrow}>UM ESPAÇO PARA CRESCER</Text>
+          <Text style={styles.bannerTitle}>Seu negócio, conectado a novos clientes.</Text>
+          <Text style={styles.bannerText}>Gerencie serviços, equipe, horários, agendamentos, produtos e estoque sem sair do MUVORA.</Text>
+        </View>
+        <Text style={styles.sectionTitle}>O que você pode administrar</Text>
+        {[
+          ['📅', 'Agenda e agendamentos', 'Horários, reservas e disponibilidade.'],
+          ['👥', 'Equipe e profissionais', 'Cadastre sua equipe e organize escalas.'],
+          ['✂️', 'Serviços e preços', 'Mostre o que oferece e quanto custa.'],
+          ['📦', 'Produtos e estoque', 'Acompanhe quantidades e preços.']
+        ].map(item => (
+          <View key={item[1]} style={styles.groupCard}>
+            <Text style={styles.groupIcon}>{item[0]}</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.groupName}>{item[1]}</Text>
+              <Text style={styles.groupDescription}>{item[2]}</Text>
+            </View>
+          </View>
+        ))}
+        <Text style={styles.sectionTitle}>Meus negócios</Text>
+        {myBusinesses.length > 0 ? myBusinesses.map(business => (
+          <Pressable key={business.id} onPress={() => { setSelectedBusiness(business); setPage('businessCreated'); }} style={styles.groupCard}>
+            <Text style={styles.groupIcon}>🏢</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.groupName}>{business.name}</Text>
+              <Text style={styles.groupDescription}>{business.business_type || 'Negócio'} · {business.city || ''}/{business.state || ''}</Text>
+            </View>
+            <Text style={styles.arrow}>›</Text>
+          </Pressable>
+        )) : (
+          <View style={styles.emptyCategory}>
+            <Text style={styles.emptyCategoryIcon}>🏬</Text>
+            <Text style={styles.emptyCategoryTitle}>Você ainda não cadastrou um negócio</Text>
+            <Text style={styles.emptyCategoryText}>Crie seu espaço para começar a configurar sua empresa.</Text>
+          </View>
+        )}
+        <Pressable style={styles.primaryButton} onPress={() => setPage('businessRegister')}>
+          <Text style={styles.primaryButtonText}>＋ Cadastrar meu negócio</Text>
+        </Pressable>
+      </>
+    );
+  }
+
+  function renderBusinessRegistration() {
+    return (
+      <>
+        {header('Cadastrar negócio', 'Comece criando o espaço da sua empresa')}
+        <Text style={styles.sectionTitle}>Qual é o tipo do seu negócio?</Text>
+        <Text style={styles.subtitle}>Escolha a categoria que mais combina com sua atividade.</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
+          {businessTypes.map(type => (
+            <Pressable
+              key={type}
+              onPress={() => updateBusinessForm('business_type', type)}
+              style={{ paddingVertical: 10, paddingHorizontal: 13, borderRadius: 20, borderWidth: 1, borderColor: businessForm.business_type === type ? C.green : C.border, backgroundColor: businessForm.business_type === type ? C.darkGreen : C.card }}
+            >
+              <Text style={{ color: businessForm.business_type === type ? C.green : C.white, fontSize: 12, fontWeight: '800' }}>{type}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={styles.sectionTitle}>Dados do negócio</Text>
+        {[
+          ['name', 'Nome da empresa ou profissional', 'Ex.: Barbearia do João'],
+          ['contact_phone', 'WhatsApp de contato', '(00) 00000-0000'],
+          ['city', 'Cidade', 'Sua cidade'],
+          ['state', 'Estado (UF)', 'Ex.: RO'],
+          ['description', 'Descrição (opcional)', 'Conte um pouco sobre seu negócio']
+        ].map(field => (
+          <TextInput
+            key={field[0]}
+            value={businessForm[field[0]]}
+            onChangeText={value => updateBusinessForm(field[0], value)}
+            placeholder={field[1] + ' — ' + field[2]}
+            placeholderTextColor="#82909B"
+            multiline={field[0] === 'description'}
+            style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, color: C.white, padding: 15, borderRadius: 12, marginBottom: 11, minHeight: field[0] === 'description' ? 82 : 50, textAlignVertical: field[0] === 'description' ? 'top' : 'center' }}
+          />
+        ))}
+        <Text style={{ color: C.muted, fontSize: 11, lineHeight: 17, marginBottom: 14 }}>Você poderá completar endereço, horários, serviços e equipe nas próximas etapas. O cadastro não ativa uma assinatura nem realiza cobrança.</Text>
+        <Pressable disabled={businessSaving} style={[styles.primaryButton, { opacity: businessSaving ? 0.6 : 1 }]} onPress={handleCreateBusiness}>
+          <Text style={styles.primaryButtonText}>{businessSaving ? 'Salvando...' : 'Criar espaço do meu negócio'}</Text>
+        </Pressable>
+        <Pressable style={styles.secondaryButton} onPress={() => setPage('businessHub')}>
+          <Text style={styles.secondaryButtonText}>Voltar</Text>
+        </Pressable>
+      </>
+    );
+  }
+
+  function renderBusinessCreated() {
+    const business = selectedBusiness;
+    return (
+      <>
+        {header('Espaço criado', 'Seu negócio já está cadastrado no MUVORA')}
+        <View style={styles.emptyCategory}>
+          <Text style={styles.emptyCategoryIcon}>🎉</Text>
+          <Text style={styles.emptyCategoryTitle}>{business?.name || 'Seu negócio'}</Text>
+          <Text style={styles.emptyCategoryText}>Cadastro registrado com sucesso. O próximo passo será escolher o plano mensal ou anual e concluir a ativação da assinatura.</Text>
+        </View>
+        <View style={styles.banner}>
+          <Text style={styles.bannerTitle}>Próximas configurações</Text>
+          <Text style={styles.bannerText}>Vamos adicionar endereço completo, equipe, serviços, preços, horários de funcionamento, feriados e estoque.</Text>
+        </View>
+        <Pressable style={styles.primaryButton} onPress={() => setPage('businessHub')}>
+          <Text style={styles.primaryButtonText}>Voltar ao MUVORA Negócios</Text>
+        </Pressable>
+      </>
+    );
+  }
+
   function renderContent() {
+    if (page === 'businessHub') return renderBusinessHub();
+    if (page === 'businessRegister') return renderBusinessRegistration();
+    if (page === 'businessCreated') return renderBusinessCreated();
     if (page === 'admin') return renderAdmin();
     if (page === 'group') return renderGroup();
     if (page === 'groupCategory') return renderModuleCategory();
