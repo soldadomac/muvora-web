@@ -208,14 +208,36 @@ export default function BusinessBooking({ slug }) {
             <Text style={styles.sectionTitle}>{staff.length ? '3.' : '2.'} Escolha a data</Text>
             <TextInput value={date} onChangeText={value => { setDate(value); setSelectedSlot(null); }}
               placeholder="AAAA-MM-DD" placeholderTextColor="#82909B" style={styles.input} />
-            <Text style={styles.sectionTitle}>Horários disponíveis</Text>
+            <View style={styles.scheduleHeader}>
+              <View style={styles.scheduleIcon}><Text style={styles.scheduleIconText}>◷</Text></View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.scheduleTitle}>Escolha seu horário</Text>
+                <Text style={styles.scheduleSubtitle}>Toque em um horário para selecionar</Text>
+              </View>
+              <View style={styles.availableBadge}><View style={styles.availableDot} /><Text style={styles.availableBadgeText}>Livre</Text></View>
+            </View>
             {slotsLoading ? <View style={styles.center}><ActivityIndicator color={COLORS.green} /><Text style={styles.muted}>Buscando horários...</Text></View> :
-              slots.length ? <View style={styles.slotGrid}>
-                {slots.map(slot => <Pressable key={slot.slot_start} onPress={() => setSelectedSlot(slot)}
-                  style={[styles.slot, selectedSlot?.slot_start === slot.slot_start && styles.slotActive]}>
-                  <Text style={[styles.slotText, selectedSlot?.slot_start === slot.slot_start && styles.slotTextActive]}>{formatTime(slot.slot_start)}</Text>
-                </Pressable>)}
-              </View> : <Text style={styles.muted}>Nenhum horário disponível nesta data. Escolha outro dia.</Text>}
+              slots.length ? <View style={styles.scheduleCard}>
+                {[
+                  { key: 'morning', title: 'MANHÃ', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) < 12) },
+                  { key: 'afternoon', title: 'TARDE', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 12 && Number(formatTime(slot.slot_start).slice(0, 2)) < 18) },
+                  { key: 'evening', title: 'NOITE', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 18) }
+                ].filter(group => group.range.length > 0).map(group => (
+                  <View key={group.key} style={styles.timeGroup}>
+                    <Text style={styles.timeGroupTitle}>{group.title}</Text>
+                    <View style={styles.slotGrid}>
+                      {group.range.map(slot => {
+                        const active = selectedSlot?.slot_start === slot.slot_start;
+                        return <Pressable key={slot.slot_start} onPress={() => setSelectedSlot(slot)}
+                          style={[styles.slot, active && styles.slotActive]}>
+                          <Text style={[styles.slotText, active && styles.slotTextActive]}>{formatTime(slot.slot_start)}</Text>
+                          {active && <Text style={styles.slotSelectedMark}>✓</Text>}
+                        </Pressable>;
+                      })}
+                    </View>
+                  </View>
+                ))}
+              </View> : <View style={styles.noSlotsCard}><Text style={styles.noSlotsIcon}>☼</Text><Text style={styles.noSlotsTitle}>Sem horários disponíveis</Text><Text style={styles.muted}>Escolha outra data para consultar novos horários.</Text></View>}
 
             <Text style={styles.sectionTitle}>{staff.length ? '4.' : '3.'} Seus dados</Text>
             <TextInput value={customerName} onChangeText={setCustomerName} placeholder="Seu nome completo"
@@ -254,11 +276,26 @@ const styles = StyleSheet.create({
   check: { color: COLORS.green, fontSize: 19, fontWeight: '900', marginLeft: 12 },
   muted: { color: COLORS.muted, fontSize: 13, marginTop: 5 },
   input: { backgroundColor: COLORS.card, borderWidth: 1, borderColor: COLORS.border, color: COLORS.white, padding: 14, borderRadius: 12, marginBottom: 10 },
-  slotGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  slot: { paddingVertical: 12, paddingHorizontal: 17, borderRadius: 10, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.card },
-  slotActive: { borderColor: COLORS.green, backgroundColor: COLORS.darkGreen },
-  slotText: { color: COLORS.white, fontWeight: '900' },
-  slotTextActive: { color: COLORS.green },
+  scheduleHeader: { flexDirection: 'row', alignItems: 'center', gap: 11, marginTop: 20, marginBottom: 12, padding: 14, borderRadius: 16, backgroundColor: '#15332F', borderWidth: 1, borderColor: '#23665D' },
+  scheduleIcon: { width: 42, height: 42, borderRadius: 13, backgroundColor: '#1C514A', alignItems: 'center', justifyContent: 'center' },
+  scheduleIconText: { color: '#69E5D4', fontSize: 29, fontWeight: '900', lineHeight: 34 },
+  scheduleTitle: { color: COLORS.white, fontSize: 16, fontWeight: '900' },
+  scheduleSubtitle: { color: '#B2C9C7', fontSize: 11, marginTop: 3 },
+  availableBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 6, borderRadius: 20, backgroundColor: '#1D554C' },
+  availableDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#69E5D4' },
+  availableBadgeText: { color: '#C8FFF5', fontSize: 10, fontWeight: '900' },
+  scheduleCard: { backgroundColor: COLORS.card, borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, padding: 14 },
+  timeGroup: { marginBottom: 13 },
+  timeGroupTitle: { color: '#8FA6B2', fontSize: 10, fontWeight: '900', letterSpacing: 1.5, marginBottom: 9 },
+  slotGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
+  slot: { minWidth: 83, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 13, paddingHorizontal: 13, borderRadius: 12, borderWidth: 1, borderColor: '#3B5964', backgroundColor: '#22343E' },
+  slotActive: { borderColor: COLORS.green, backgroundColor: '#16443F', shadowColor: COLORS.green, shadowOpacity: 0.22, shadowRadius: 8, elevation: 3 },
+  slotText: { color: COLORS.white, fontSize: 15, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  slotTextActive: { color: '#69E5D4' },
+  slotSelectedMark: { color: '#69E5D4', fontSize: 12, fontWeight: '900' },
+  noSlotsCard: { alignItems: 'center', padding: 22, borderRadius: 16, backgroundColor: COLORS.card, borderWidth: 1, borderColor: COLORS.border },
+  noSlotsIcon: { color: COLORS.muted, fontSize: 30, marginBottom: 7 },
+  noSlotsTitle: { color: COLORS.white, fontSize: 15, fontWeight: '900' },
   primaryButton: { backgroundColor: COLORS.green, padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 14 },
   primaryText: { color: COLORS.bg, fontSize: 15, fontWeight: '900' },
   secondaryButton: { borderWidth: 1, borderColor: COLORS.green, padding: 14, borderRadius: 12, alignItems: 'center', marginTop: 18 },
