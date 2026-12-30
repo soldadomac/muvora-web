@@ -890,6 +890,10 @@ async function handleLogout() {
 
       const newImages = result.assets.map(asset => ({
         uri: asset.uri,
+        // Manter os bytes retornados pelo ImagePicker: publishDemo usa base64
+        // para enviar a imagem ao Supabase Storage no React Native.
+        base64: asset.base64 || null,
+        mimeType: asset.mimeType || 'image/jpeg',
         name: asset.fileName || 'Foto do anúncio'
       }));
 
