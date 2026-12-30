@@ -6,7 +6,7 @@
     "@expo/vector-icons": "^15.0.2",
     "@opentelemetry/api": "^1.9.0",
     "@react-native-async-storage/async-storage": "2.2.0",
-    "@supabase/supabase-js": "^2.57.0",
+    "@supabase/supabase-js": "^2.121.0",
     "expo": "~58.1.5",
     "expo-image-picker": "~58.0.10",
     "expo-location": "~58.0.24",
