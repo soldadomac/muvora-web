@@ -6225,7 +6225,7 @@ async function handleLogoPress() {
     const breakStart = hours.break_starts_at ? toMinutes(hours.break_starts_at) : -1;
     const breakEnd = hours.break_ends_at ? toMinutes(hours.break_ends_at) : -1;
     const result = [];
-    for (let minute = open; minute + serviceMinutes <= close; minute += serviceMinutes) {
+    for (let minute = open; minute + serviceMinutes <= close; minute += 45) {
       if (breakStart >= 0 && minute < breakEnd && minute + serviceMinutes > breakStart) continue;
       const hh = String(Math.floor(minute / 60)).padStart(2,'0');
       const mm = String(minute % 60).padStart(2,'0');
