@@ -6211,7 +6211,7 @@ async function handleLogoPress() {
 
   function businessAgendaSlots() {
     const date = businessAgendaDate;
-    if (!date || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) return [];
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
     const weekday = new Date(date + 'T12:00:00').getDay();
     const hours = businessHours.find(item => Number(item.weekday) === weekday && !item.staff_id);
     if (!hours || hours.is_day_off || !hours.opens_at || !hours.closes_at) return [];
