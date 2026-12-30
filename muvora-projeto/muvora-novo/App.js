@@ -566,6 +566,8 @@ async function handleLogout() {
   const [favorites, setFavorites] = useState([]);
 
   const [products, setProducts] = useState(initialProducts);
+  const [editingListing, setEditingListing] = useState(null);
+  const [savingListing, setSavingListing] = useState(false);
   const [premiumListingIds, setPremiumListingIds] = useState([]);
 
   // Somente campanhas com pagamento confirmado e período ativo entram nos destaques.
@@ -1047,6 +1049,77 @@ async function handleLogout() {
     setProductImages(old => old.filter((_, i) => i !== index));
   }
 
+  function startEditListing(product) {
+    if (!product?.id || !authUser?.id || String(product.userId) !== String(authUser.id)) {
+      Alert.alert('Acesso não permitido', 'Você só pode alterar anúncios publicados pela sua conta.');
+      return;
+    }
+    setEditingListing(product);
+    setSellerType(product.type || 'Pessoa física');
+    setSelectedCategory(product.category || 'Outros produtos');
+    setSelectedSubcategory(product.subcategory || '');
+    setNewTitle(product.title || '');
+    setNewDescription(product.description || '');
+    const cents = typeof product.price === 'number'
+      ? Math.round(product.price * 100)
+      : String(product.price || '').replace(/\D/g, '');
+    setNewPrice(formatCurrencyInput(cents));
+    setProductImages((product.images || []).map(image => ({
+      uri: typeof image === 'string' ? image : image.uri,
+      name: typeof image === 'string' ? 'Foto do anúncio' : (image.name || 'Foto do anúncio'),
+      base64: null
+    })).filter(image => image.uri));
+    setProductCondition(product.condition || 'Novo');
+    setSellerWhatsApp(product.sellerWhatsApp || '');
+    setAddressStreet(product.addressStreet || product.address?.street || '');
+    setAddressNumber(product.addressNumber || product.address?.number || '');
+    setAddressZip(product.addressZip || product.address?.zip || '');
+    setAddressNeighborhood(product.addressNeighborhood || product.address?.neighborhood || '');
+    setAddressCity(product.addressCity || product.address?.city || '');
+    setAddressState(product.addressState || product.address?.state || '');
+    setProductCoordinates(product.coordinates || null);
+    setPropertyPurpose(product.propertyPurpose || 'Venda');
+    setPropertyBedrooms(String(product.bedrooms ?? ''));
+    setPropertyBathrooms(String(product.bathrooms ?? ''));
+    setPropertyParking(String(product.parkingSpaces ?? ''));
+    setPropertyArea(String(product.area ?? ''));
+    setPropertyAreaLand(String(product.landArea ?? ''));
+    setPropertyCondominium(product.condominium || '');
+    setPropertyIptu(product.iptu || '');
+    setPage('publish');
+  }
+
+  function cancelEditListing() {
+    setEditingListing(null);
+    setProductImages([]);
+    setNewTitle('');
+    setNewDescription('');
+    setNewPrice('');
+    setPage('myAds');
+  }
+
+  async function deleteMarketplaceListing(product) {
+    if (!product?.id || !authUser?.id || String(product.userId) !== String(authUser.id)) {
+      Alert.alert('Acesso não permitido', 'Você só pode excluir anúncios da sua conta.');
+      return;
+    }
+    Alert.alert('Excluir anúncio?', 'Essa ação removerá o anúncio do Marketplace e não poderá ser desfeita.', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Excluir', style: 'destructive', onPress: async () => {
+        try {
+          const { error } = await supabase.from('marketplace_listings')
+            .delete().eq('id', product.id).eq('user_id', authUser.id);
+          if (error) throw error;
+          setProducts(old => old.filter(item => String(item.id) !== String(product.id)));
+          setPremiumListingIds(old => old.filter(id => String(id) !== String(product.id)));
+          Alert.alert('Anúncio excluído', 'O anúncio foi removido do Marketplace.');
+        } catch (error) {
+          Alert.alert('Não foi possível excluir', error?.message || 'Tente novamente.');
+        }
+      }}
+    ]);
+  }
+
   function changeMarketplaceCategory(category) {
     setSelectedCategory(category);
     const found = marketplaceCategories.find(item => item.name === category);
@@ -1219,6 +1292,7 @@ async function handleLogoPress() {
   }
 
   async function publishDemo() {
+    if (savingListing) return;
     if (!newTitle.trim() || !newPrice.trim()) {
       Alert.alert('Atenção', 'Preencha o título e o preço.');
       return;
@@ -1314,8 +1388,9 @@ async function handleLogoPress() {
       coordinates: productCoordinates
     };
 
-    // Salva as fotos no Supabase Storage e o anúncio no banco.
+    // Preserva URLs das fotos existentes e envia somente as novas.
     let publishStage = 'preparação do anúncio';
+    setSavingListing(true);
     try {
       if (!authUser?.id) {
         Alert.alert('Sessão necessária', 'Entre na sua conta para publicar o anúncio.');
@@ -1327,6 +1402,10 @@ async function handleLogoPress() {
       for (let i = 0; i < (newProduct.images || []).length; i++) {
         publishStage = `envio da foto ${i + 1}`;
         const photo = newProduct.images[i];
+        if (photo.uri && /^https?:\/\//i.test(photo.uri) && !photo.base64) {
+          uploadedImages.push({ uri: photo.uri, name: photo.name || 'Foto do anúncio' });
+          continue;
+        }
         if (!photo.base64) {
           throw new Error('Não foi possível preparar uma das fotos. Remova essa foto e selecione-a novamente.');
         }
@@ -1374,56 +1453,56 @@ async function handleLogoPress() {
         ? newProduct.price
         : Number(String(newProduct.price || '').replace(/\D/g, '')) / 100;
 
-      publishStage = 'gravação do anúncio no banco de dados';
-      const { data: savedListing, error: saveError } = await supabase
-        .from('marketplace_listings')
-        .insert({
-          user_id: authUser.id,
-          seller_type: newProduct.type || 'Pessoa física',
-          title: newProduct.title,
-          description: newProduct.description || '',
-          category: newProduct.category || '',
-          subcategory: newProduct.subcategory || '',
-          price: priceValue,
-          images: uploadedImages,
-          condition: newProduct.condition || '',
-          whatsapp: newProduct.sellerWhatsApp || '',
-          address: newProduct.location || '',
-          street: newProduct.addressStreet || '',
-          number: newProduct.addressNumber || '',
-          postal_code: newProduct.addressZip || '',
-          neighborhood: newProduct.addressNeighborhood || '',
-          city: newProduct.addressCity || '',
-          state: newProduct.addressState || '',
-          latitude: newProduct.coordinates?.latitude ?? newProduct.coordinates?.lat ?? null,
-          longitude: newProduct.coordinates?.longitude ?? newProduct.coordinates?.lng ?? null,
-          property_details: {
-            propertyPurpose: newProduct.propertyPurpose || '',
-            bedrooms: newProduct.bedrooms ?? null,
-            bathrooms: newProduct.bathrooms ?? null,
-            parkingSpaces: newProduct.parkingSpaces ?? null,
-            area: newProduct.area ?? null,
-            landArea: newProduct.landArea ?? null,
-            condominium: newProduct.condominium || '',
-            iptu: newProduct.iptu || ''
-          }
-        })
-        .select()
-        .single();
-
-      if (saveError) throw saveError;
-
+      publishStage = editingListing ? 'atualização do anúncio no banco de dados' : 'gravação do anúncio no banco de dados';
+      const listingPayload = {
+        seller_type: newProduct.type || 'Pessoa física',
+        title: newProduct.title, description: newProduct.description || '',
+        category: newProduct.category || '', subcategory: newProduct.subcategory || '',
+        price: priceValue, images: uploadedImages, condition: newProduct.condition || '',
+        whatsapp: newProduct.sellerWhatsApp || '', address: newProduct.location || '',
+        street: newProduct.addressStreet || '', number: newProduct.addressNumber || '',
+        postal_code: newProduct.addressZip || '', neighborhood: newProduct.addressNeighborhood || '',
+        city: newProduct.addressCity || '', state: newProduct.addressState || '',
+        latitude: newProduct.coordinates?.latitude ?? newProduct.coordinates?.lat ?? null,
+        longitude: newProduct.coordinates?.longitude ?? newProduct.coordinates?.lng ?? null,
+        property_details: {
+          propertyPurpose: newProduct.propertyPurpose || '', bedrooms: newProduct.bedrooms ?? null,
+          bathrooms: newProduct.bathrooms ?? null, parkingSpaces: newProduct.parkingSpaces ?? null,
+          area: newProduct.area ?? null, landArea: newProduct.landArea ?? null,
+          condominium: newProduct.condominium || '', iptu: newProduct.iptu || ''
+        }
+      };
+      let savedListing;
+      if (editingListing?.id) {
+        const { data, error } = await supabase.from('marketplace_listings')
+          .update(listingPayload).eq('id', editingListing.id).eq('user_id', authUser.id)
+          .select().single();
+        if (error) throw error;
+        savedListing = data;
+      } else {
+        const { data, error } = await supabase.from('marketplace_listings')
+          .insert({ ...listingPayload, user_id: authUser.id }).select().single();
+        if (error) throw error;
+        savedListing = data;
+      }
       newProduct.id = savedListing.id;
+      newProduct.userId = authUser.id;
     } catch (error) {
       console.error('Erro ao publicar anúncio:', error);
       Alert.alert(
-        'Não foi possível publicar',
+        editingListing ? 'Não foi possível salvar as alterações' : 'Não foi possível publicar',
         `Falha na etapa: ${publishStage}.\n\n${error?.message || 'Verifique sua conexão e tente novamente.'}`
       );
       return;
+    } finally {
+      setSavingListing(false);
     }
 
-    setProducts(old => [newProduct, ...old]);
+    const wasEditing = Boolean(editingListing);
+    setEditingListing(null);
+    setProducts(old => wasEditing
+      ? old.map(item => String(item.id) === String(newProduct.id) ? newProduct : item)
+      : [newProduct, ...old]);
 
     setNewTitle('');
     setNewDescription('');
@@ -1452,8 +1531,8 @@ async function handleLogoPress() {
     }
 
     Alert.alert(
-      'Anúncio criado!',
-      'Seu anúncio foi adicionado ao Marketplace neste aparelho. O endereço completo fica nos dados internos, mas somente bairro, cidade e estado são exibidos publicamente.',
+      wasEditing ? 'Anúncio atualizado!' : 'Anúncio criado!',
+      wasEditing ? 'Suas alterações foram salvas no Marketplace.' : 'Seu anúncio foi salvo no Marketplace. O endereço completo fica nos dados internos, mas somente bairro, cidade e estado são exibidos publicamente.',
       [
         { text: 'Ver anúncio', onPress: () => openProduct(newProduct) },
         {
@@ -2680,22 +2759,18 @@ async function handleLogoPress() {
 
         <View style={styles.notice}>
           <Text style={styles.noticeText}>
-            * Cidade e estado são obrigatórios para publicar. Rua, número,
-            CEP e bairro são opcionais. O endereço completo fica nos dados
-            internos do anúncio. Para proteger a privacidade, somente bairro,
-            cidade e estado serão exibidos publicamente.
-            {'\n\n'}
-            Nesta versão, o anúncio fica disponível localmente no aplicativo.
-            A gravação permanente e o armazenamento das fotos serão conectados
-            ao Supabase posteriormente.
+            * Cidade e estado são obrigatórios. Rua, número, CEP e bairro são opcionais.
+            O endereço completo fica nos dados internos; somente bairro, cidade e estado
+            são exibidos publicamente. {editingListing ? 'Você está alterando um anúncio já publicado.' : 'As informações e fotos serão salvas no Marketplace.'}
           </Text>
         </View>
 
-        <Pressable style={styles.primaryButton} onPress={publishDemo}>
+        <Pressable style={styles.primaryButton} onPress={publishDemo} disabled={savingListing}>
           <Text style={styles.primaryButtonText}>
-            {isProperty ? 'Publicar imóvel' : 'Publicar anúncio'}
+            {savingListing ? 'Salvando...' : editingListing ? 'Salvar alterações' : isProperty ? 'Publicar imóvel' : 'Publicar anúncio'}
           </Text>
         </Pressable>
+        {editingListing ? <Pressable style={styles.secondaryButton} onPress={cancelEditListing}><Text style={styles.secondaryButtonText}>Cancelar edição</Text></Pressable> : null}
       </>
     );
   }
@@ -3524,9 +3599,31 @@ async function handleLogoPress() {
   }
 
   function renderMyAds() {
+    const myMarketplaceListings = products.filter(product => product.userId && authUser?.id && String(product.userId) === String(authUser.id));
     return (
       <>
-        {header('Minhas campanhas', 'Acompanhe suas divulgações')}
+        {header('Meus anúncios', 'Gerencie o que você colocou à venda')}
+        <Text style={styles.sectionTitle}>Anúncios do Marketplace</Text>
+        {myMarketplaceListings.length === 0 ? <Text style={styles.empty}>Você ainda não publicou anúncios nesta conta.</Text> : myMarketplaceListings.map(product => (
+          <View style={styles.myAdCard} key={String(product.id)}>
+            <View style={styles.myAdTop}>
+              {product.images?.[0]?.uri ? <Image source={{ uri: product.images[0].uri }} style={styles.productCardImage} /> : <Text style={styles.adIconSmall}>{product.icon || '📦'}</Text>}
+              <View style={{ flex: 1 }}>
+                <Text style={styles.groupName}>{product.title}</Text>
+                <Text style={styles.groupDescription}>{product.category} · {product.subcategory || 'Anúncio'}</Text>
+                <Text style={styles.productPrice}>{typeof product.price === 'number' ? `R$ ${product.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : product.price}</Text>
+              </View>
+            </View>
+            <Text style={styles.groupDescription}>{getPublicLocation(product)}</Text>
+            <View style={styles.adminActions}>
+              <Pressable style={styles.adminApprove} onPress={() => openProduct(product)}><Text style={styles.adminActionText}>VER ANÚNCIO</Text></Pressable>
+              <Pressable style={styles.adminSuspend} onPress={() => startEditListing(product)}><Text style={styles.adminActionText}>✎ EDITAR</Text></Pressable>
+              <Pressable style={styles.adminReject} onPress={() => deleteMarketplaceListing(product)}><Text style={styles.adminActionText}>EXCLUIR</Text></Pressable>
+            </View>
+          </View>
+        ))}
+        <View style={{ height: 12 }} />
+        <Text style={styles.sectionTitle}>Minhas campanhas ADS</Text>
 
         <Pressable style={styles.primaryButton} onPress={() => setPage('createAd')}>
           <Text style={styles.primaryButtonText}>＋ Nova campanha</Text>
