@@ -484,6 +484,39 @@ async function handleLogout() {
   }
 }
 
+  // Verificar a sessão inicial e acompanhar alterações de autenticação.
+  useEffect(() => {
+    let mounted = true;
+
+    async function checkSession() {
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
+        if (mounted) setAuthUser(data.session?.user ?? null);
+      } catch (error) {
+        console.log('Erro ao verificar sessão:', error.message);
+      } finally {
+        if (mounted) setAuthLoading(false);
+      }
+    }
+
+    checkSession();
+
+    const {
+      data: { subscription }
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (mounted) {
+        setAuthUser(session?.user ?? null);
+        setAuthLoading(false);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
   const [statusBanco, setStatusBanco] = useState('Verificando conexão...');
   const [page, setPage] = useState('home');
   const [activeTab, setActiveTab] = useState('Início');
