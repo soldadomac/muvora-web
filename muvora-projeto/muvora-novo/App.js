@@ -977,7 +977,7 @@ async function handleLogout() {
   });
   const [businessAddressForm, setBusinessAddressForm] = useState({});
   const [businessStaffForm, setBusinessStaffForm] = useState({ full_name: '', role_title: '' });
-  const [businessServiceForm, setBusinessServiceForm] = useState({ name: '', description: '', price: '', duration_minutes: '30' });
+  const [businessServiceForm, setBusinessServiceForm] = useState({ name: '', description: '', price: '', duration_minutes: '45' });
   const [businessExceptionForm, setBusinessExceptionForm] = useState({ exception_date: '', title: '', is_closed: true, opens_at: '09:00', closes_at: '18:00' });
   const [businessInventoryForm, setBusinessInventoryForm] = useState({ name: '', description: '', quantity: '0', unit: 'unidade', sale_price: '', low_stock_threshold: '0' });
   const [businessHoursDraft, setBusinessHoursDraft] = useState([
@@ -6455,7 +6455,7 @@ async function handleLogoPress() {
       }).select('*').single();
       if (error) throw error;
       setBusinessServices(current => [...current, data].sort((a,b) => a.name.localeCompare(b.name)));
-      setBusinessServiceForm({ name: '', description: '', price: '', duration_minutes: '30' });
+      setBusinessServiceForm({ name: '', description: '', price: '', duration_minutes: '45' });
     } catch (error) { Alert.alert('Erro ao cadastrar serviço', error.message || 'Tente novamente.'); }
     finally { setBusinessSaving(false); }
   }
