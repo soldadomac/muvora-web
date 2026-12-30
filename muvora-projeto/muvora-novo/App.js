@@ -1566,6 +1566,7 @@ async function handleLogoPress() {
         <Pressable onPress={() => {
           if (page === 'checkout') setPage('ads');
           else if (page === 'paymentHistory') setPage('profile');
+          else if (page === 'editProfile') { setPage('home'); setActiveTab('Perfil'); }
           else goHome();
         }}>
           <Text style={styles.back}>← Voltar</Text>
@@ -3953,16 +3954,16 @@ async function handleLogoPress() {
           <Text style={styles.groupName}>{profileData.full_name || 'Seu perfil MUVORA'}</Text>
           <Text style={styles.subtitle}>{authUser?.email || ''}</Text>
         </View>
-        <Text style={styles.label}>Nome completo</Text>
+        <Text style={styles.fieldLabel}>Nome completo</Text>
         <TextInput style={styles.input} value={profileData.full_name}
           onChangeText={value => setProfileData(old => ({ ...old, full_name: value }))}
           placeholder="Seu nome completo" placeholderTextColor={C.muted} />
-        <Text style={styles.label}>Telefone / WhatsApp</Text>
+        <Text style={styles.fieldLabel}>Telefone / WhatsApp</Text>
         <TextInput style={styles.input} value={profileData.phone}
           onChangeText={value => setProfileData(old => ({ ...old, phone: value }))}
           placeholder="(00) 00000-0000" placeholderTextColor={C.muted}
           keyboardType="phone-pad" />
-        <Text style={styles.label}>E-mail da conta</Text>
+        <Text style={styles.fieldLabel}>E-mail da conta</Text>
         <TextInput style={[styles.input, { opacity: 0.7 }]} value={authUser?.email || ''}
           editable={false} placeholderTextColor={C.muted} />
         <Pressable style={styles.primaryButton} onPress={saveProfile} disabled={profileSaving}>
