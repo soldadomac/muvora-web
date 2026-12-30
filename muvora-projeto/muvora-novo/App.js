@@ -782,7 +782,9 @@ async function handleLogout() {
       }
 
       const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High
+        accuracy: Location.Accuracy.High,
+        // No Android, permite solicitar o modo de localização aprimorada (GPS + Wi-Fi + rede).
+        mayShowUserSettingsDialog: true
       });
 
       const coords = {
@@ -798,16 +800,29 @@ async function handleLogout() {
       if (!place) {
         Alert.alert(
           'Endereço não encontrado',
-          'O GPS encontrou sua posição, mas não conseguiu identificar o endereço. Você pode preencher os campos manualmente.'
+          'O aparelho encontrou as coordenadas, mas o serviço de endereços não retornou um endereço. Preencha os campos manualmente.'
         );
         return;
       }
 
-      // O reverse geocoding pode não retornar todos os campos em todos os aparelhos.
-      // Não reutilizar o bairro como cidade: isso cria endereços incorretos.
-      const gpsStreet = String(place.street || place.name || '').trim();
-      const gpsNumber = String(place.streetNumber || '').trim();
-      const gpsZip = String(place.postalCode || '').trim();
+      // O Android também pode devolver o endereço completo em formattedAddress,
+      // mesmo quando rua, número ou CEP vêm separados como null.
+      const formattedAddress = String(place.formattedAddress || '').trim();
+      const formattedParts = formattedAddress
+        .split(',')
+        .map(part => part.trim())
+        .filter(Boolean);
+      const formattedNumber = formattedParts
+        .slice(1)
+        .map(part => part.match(/^(\\d+[A-Za-z]?)\\b/)?.[1] || '')
+        .find(Boolean) || '';
+      const formattedZip = formattedAddress.match(/\\b\\d{5}-?\\d{3}\\b/)?.[0] || '';
+
+      // Não inventar dados: usar o endereço formatado apenas como fallback
+      // quando o provedor não preencher os campos estruturados.
+      const gpsStreet = String(place.street || place.name || formattedParts[0] || '').trim();
+      const gpsNumber = String(place.streetNumber || formattedNumber || '').trim();
+      const gpsZip = String(place.postalCode || formattedZip || '').trim();
       const gpsNeighborhood = String(place.district || '').trim();
       const gpsCity = String(place.city || place.subregion || '').trim();
       const gpsState = String(place.region || '').trim();
@@ -819,15 +834,24 @@ async function handleLogout() {
       setAddressCity(old => old.trim() ? old : gpsCity);
       setAddressState(old => old.trim() ? old : gpsState);
 
-      const foundAddress = [
+      const foundAddress = formattedAddress || [
         gpsStreet, gpsNumber, gpsNeighborhood, gpsCity, gpsState, gpsZip
       ].filter(Boolean).join(', ');
+      const missingFields = [
+        !gpsStreet && 'rua',
+        !gpsNumber && 'número',
+        !gpsZip && 'CEP',
+        !gpsNeighborhood && 'bairro',
+        !gpsCity && 'cidade',
+        !gpsState && 'estado'
+      ].filter(Boolean);
 
       Alert.alert(
-        'Localização encontrada',
-        foundAddress
-          ? `O GPS identificou:\n${foundAddress}\n\nConfira os dados antes de publicar.`
-          : 'Não conseguimos identificar os detalhes do endereço. Preencha os campos manualmente.'
+        missingFields.length ? 'Localização parcial' : 'Localização encontrada',
+        `${foundAddress || 'As coordenadas foram obtidas.'}` +
+          (missingFields.length
+            ? `\\n\\nO serviço de mapas não retornou: ${missingFields.join(', ')}. Complete esses campos manualmente.`
+            : '\\n\\nConfira os dados antes de publicar.')
       );
     } catch (error) {
       Alert.alert(
@@ -1175,6 +1199,7 @@ async function handleLogoPress() {
     };
 
     // Salva as fotos no Supabase Storage e o anúncio no banco.
+    let publishStage = 'preparação do anúncio';
     try {
       if (!authUser?.id) {
         Alert.alert('Sessão necessária', 'Entre na sua conta para publicar o anúncio.');
@@ -1184,6 +1209,7 @@ async function handleLogoPress() {
       const uploadedImages = [];
 
       for (let i = 0; i < (newProduct.images || []).length; i++) {
+        publishStage = `envio da foto ${i + 1}`;
         const photo = newProduct.images[i];
         if (!photo.base64) {
           throw new Error('Não foi possível preparar uma das fotos. Remova essa foto e selecione-a novamente.');
@@ -1232,6 +1258,7 @@ async function handleLogoPress() {
         ? newProduct.price
         : Number(String(newProduct.price || '').replace(/\D/g, '')) / 100;
 
+      publishStage = 'gravação do anúncio no banco de dados';
       const { data: savedListing, error: saveError } = await supabase
         .from('marketplace_listings')
         .insert({
@@ -1275,7 +1302,7 @@ async function handleLogoPress() {
       console.error('Erro ao publicar anúncio:', error);
       Alert.alert(
         'Não foi possível publicar',
-        error?.message || 'Verifique sua conexão e tente novamente.'
+        `Falha na etapa: ${publishStage}.\\n\\n${error?.message || 'Verifique sua conexão e tente novamente.'}`
       );
       return;
     }
