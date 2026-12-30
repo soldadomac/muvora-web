@@ -892,10 +892,19 @@ async function handleLogout() {
         }
 
         if (active && (type === 'recovery' || accessToken || code)) {
-          setPage('resetPassword');
-          setAuthNewPassword('');
-          setAuthConfirmPassword('');
-          Alert.alert('Recuperação de senha', 'Agora crie uma nova senha para sua conta MUVORA.');
+          const isTravelRecovery = params.get('flow') === 'travel';
+          if (isTravelRecovery) {
+            setTravelRecoveryMode(true);
+            setPage('group');
+            setSelectedGroup(groups.find(item => item.id === 'travel'));
+            setSelectedModuleCategory('');
+            setActiveTab('Buscar');
+          } else {
+            setPage('resetPassword');
+            setAuthNewPassword('');
+            setAuthConfirmPassword('');
+            Alert.alert('Recuperação de senha', 'Agora crie uma nova senha para sua conta MUVORA.');
+          }
         }
       } catch (error) {
         if (active) Alert.alert('Link de recuperação', error?.message || 'Não foi possível validar o link. Solicite um novo e-mail.');
@@ -906,9 +915,18 @@ async function handleLogout() {
     const linkSubscription = Linking.addEventListener('url', event => handleRecoveryUrl(event.url));
     const authSubscription = supabase.auth.onAuthStateChange((event) => {
       if (event === 'PASSWORD_RECOVERY' && active) {
-        setPage('resetPassword');
-        setAuthNewPassword('');
-        setAuthConfirmPassword('');
+        const isTravelRecovery = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('flow') === 'travel';
+        if (isTravelRecovery) {
+          setTravelRecoveryMode(true);
+          setPage('group');
+          setSelectedGroup(groups.find(item => item.id === 'travel'));
+          setSelectedModuleCategory('');
+          setActiveTab('Buscar');
+        } else {
+          setPage('resetPassword');
+          setAuthNewPassword('');
+          setAuthConfirmPassword('');
+        }
       }
     });
 
@@ -3115,10 +3133,10 @@ async function handleLogoPress() {
     try {
       setTravelSaving(true);
       const { error } = await supabase.auth.resetPasswordForEmail(travelAuthEmail.trim(), {
-        redirectTo: 'https://muvora-web.pages.dev'
+        redirectTo: 'https://muvora-web.pages.dev/?flow=travel'
       });
       if (error) throw error;
-      Alert.alert('E-mail enviado', 'Confira sua caixa de entrada, Spam e Promoções. Abra o link pelo Expo Go para cadastrar uma nova senha.');
+      Alert.alert('E-mail enviado', 'Confira sua caixa de entrada, Spam e Promoções. Abra o link para cadastrar uma nova senha.');
     } catch (error) {
       Alert.alert('Não foi possível enviar', error?.message || 'Tente novamente mais tarde.');
     } finally {
