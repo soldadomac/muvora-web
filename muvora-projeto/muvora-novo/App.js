@@ -50,6 +50,16 @@ function normalizeWhatsApp(value) {
   return digits;
 }
 
+function normalizeComparisonText(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
 function getPublicLocation(product) {
   const neighborhood = product?.addressNeighborhood ||
     product?.address?.neighborhood || '';
@@ -780,6 +790,15 @@ async function handleLogout() {
   const [selectedCategory, setSelectedCategory] = useState('Eletrônicos');
   const [selectedSubcategory, setSelectedSubcategory] = useState('Celulares');
   const [selectedFilter, setSelectedFilter] = useState('Todas');
+  const [comparisonVisible, setComparisonVisible] = useState(false);
+  const [comparisonSearch, setComparisonSearch] = useState('');
+  const [comparisonCity, setComparisonCity] = useState('');
+  const [comparisonState, setComparisonState] = useState('');
+  const [comparisonCondition, setComparisonCondition] = useState('Novo');
+  const [comparisonOffers, setComparisonOffers] = useState([]);
+  const [comparisonExpanded, setComparisonExpanded] = useState(false);
+  const [comparisonLoading, setComparisonLoading] = useState(false);
+  const [comparisonSearched, setComparisonSearched] = useState(false);
   const [productImages, setProductImages] = useState([]);
   const [productCondition, setProductCondition] = useState('Novo');
   const [productLocation, setProductLocation] = useState('');
@@ -1229,6 +1248,18 @@ async function handleLogout() {
         throw new Error('O banco não confirmou a exclusão. Verifique sua conexão e tente novamente.');
       }
 
+      try {
+        const { error: comparisonDeleteError } = await supabase
+          .from('comparison_offers')
+          .delete()
+          .eq('source_type', 'listing')
+          .eq('source_id', product.id)
+          .eq('owner_id', authUser.id);
+        if (comparisonDeleteError) console.warn('Não foi possível retirar a oferta do comparador:', comparisonDeleteError);
+      } catch (comparisonDeleteError) {
+        console.warn('Falha ao limpar oferta do comparador:', comparisonDeleteError);
+      }
+
       setProducts(old => old.filter(item => String(item.id) !== String(product.id)));
       setPremiumListingIds(old => old.filter(id => String(id) !== String(product.id)));
       if (Platform.OS === 'web') globalThis.alert?.('Anúncio excluído com sucesso.');
@@ -1410,6 +1441,70 @@ async function handleLogoPress() {
 
     setProductCondition('Não se aplica');
     setPage('publish');
+  }
+
+  async function loadPriceComparison(expandOtherCities = comparisonExpanded) {
+    const queryText = comparisonSearch.trim();
+    if (!queryText) {
+      Alert.alert('Digite um produto', 'Informe o nome do produto que deseja comparar.');
+      return;
+    }
+    setComparisonLoading(true);
+    setComparisonSearched(false);
+    try {
+      let query = supabase
+        .from('comparison_offers')
+        .select('id,catalog_id,source_id,seller_name,price,city,state,address_label,conditions,created_at,comparison_catalog!inner(title,category)')
+        .eq('status', 'active')
+        .filter('conditions->>condition', 'eq', comparisonCondition);
+
+      query = query.ilike('comparison_catalog.title', `%${queryText}%`);
+      const { data, error } = await query;
+      if (error) throw error;
+
+      const offers = (data || []).map(item => ({
+        ...item,
+        productTitle: item.comparison_catalog?.title || queryText,
+        category: item.comparison_catalog?.category || '',
+        conditions: item.conditions || {}
+      }));
+
+      const cityKey = normalizeComparisonText(comparisonCity);
+      const stateKey = normalizeComparisonText(comparisonState);
+      const localOffers = cityKey
+        ? offers.filter(item =>
+            normalizeComparisonText(item.city) === cityKey &&
+            (!stateKey || normalizeComparisonText(item.state) === stateKey)
+          )
+        : offers;
+
+      const sortedLocal = [...localOffers].sort((a,b) => Number(a.price) - Number(b.price));
+      const otherOffers = offers
+        .filter(item => !localOffers.some(local => local.id === item.id))
+        .sort((a,b) => Number(a.price) - Number(b.price));
+
+      setComparisonOffers(expandOtherCities ? [...sortedLocal, ...otherOffers] : sortedLocal);
+      setComparisonExpanded(Boolean(expandOtherCities));
+      setComparisonSearched(true);
+    } catch (error) {
+      console.error('Erro ao comparar preços:', error);
+      Alert.alert('Comparador de preços', error?.message || 'Não foi possível carregar as ofertas agora.');
+      setComparisonOffers([]);
+    } finally {
+      setComparisonLoading(false);
+    }
+  }
+
+  function openComparisonWhatsApp(offer) {
+    const phone = normalizeWhatsApp(offer?.conditions?.whatsapp);
+    if (!phone) {
+      Alert.alert('Contato indisponível', 'Este anunciante ainda não informou um WhatsApp válido.');
+      return;
+    }
+    const message = encodeURIComponent(`Olá! Encontrei o anúncio de ${offer.productTitle || 'produto'} no Comparador de Preços da MUVORA. Ainda está disponível?`);
+    Linking.openURL(`https://wa.me/${phone}?text=${message}`).catch(() => {
+      Alert.alert('Não foi possível abrir o WhatsApp', 'Tente novamente ou use o contato do anúncio.');
+    });
   }
 
   async function publishDemo() {
@@ -1608,6 +1703,87 @@ async function handleLogoPress() {
       }
       newProduct.id = savedListing.id;
       newProduct.userId = authUser.id;
+
+      // Sincroniza o anúncio com o Comparador. A identidade é estrita:
+      // categoria + subcategoria + título normalizado + condição fica na oferta.
+      try {
+        const exactIdentityKey = normalizeComparisonText(
+          `${newProduct.subcategory || ''} ${newProduct.title || ''}`
+        );
+        const catalogPayload = {
+          module: 'marketplace',
+          category: newProduct.category || 'Outros',
+          exact_identity_key: exactIdentityKey,
+          title: newProduct.title,
+          attributes: { subcategory: newProduct.subcategory || '' }
+        };
+        let { data: catalog, error: catalogLookupError } = await supabase
+          .from('comparison_catalog')
+          .select('id')
+          .eq('module', 'marketplace')
+          .eq('category', catalogPayload.category)
+          .eq('exact_identity_key', exactIdentityKey)
+          .maybeSingle();
+        if (catalogLookupError) throw catalogLookupError;
+
+        if (!catalog?.id) {
+          const { data: insertedCatalog, error: catalogInsertError } = await supabase
+            .from('comparison_catalog')
+            .insert(catalogPayload)
+            .select('id')
+            .single();
+          if (catalogInsertError) {
+            // Outra publicação pode ter criado a mesma identidade ao mesmo tempo.
+            const { data: existingCatalog, error: retryLookupError } = await supabase
+              .from('comparison_catalog')
+              .select('id')
+              .eq('module', 'marketplace')
+              .eq('category', catalogPayload.category)
+              .eq('exact_identity_key', exactIdentityKey)
+              .maybeSingle();
+            if (retryLookupError || !existingCatalog?.id) throw catalogInsertError;
+            catalog = existingCatalog;
+          } else {
+            catalog = insertedCatalog;
+          }
+        }
+
+        const { error: offerError } = await supabase
+          .from('comparison_offers')
+          .upsert({
+            catalog_id: catalog.id,
+            owner_id: authUser.id,
+            source_type: 'listing',
+            source_id: savedListing.id,
+            seller_name: newProduct.type === 'Loja' ? 'Loja' : 'Pessoa física',
+            price: priceValue,
+            currency: 'BRL',
+            city: newProduct.addressCity || '',
+            state: newProduct.addressState || '',
+            address_label: [
+              newProduct.addressStreet,
+              newProduct.addressNumber,
+              newProduct.addressNeighborhood,
+              newProduct.addressCity,
+              newProduct.addressState
+            ].filter(Boolean).join(', '),
+            conditions: {
+              condition: newProduct.condition || 'Novo',
+              whatsapp: newProduct.sellerWhatsApp || '',
+              seller_type: newProduct.type || 'Pessoa física',
+              subcategory: newProduct.subcategory || '',
+              images: uploadedImages
+            },
+            status: 'active'
+          }, { onConflict: 'source_type,source_id' });
+        if (offerError) throw offerError;
+      } catch (comparisonError) {
+        console.error('Anúncio salvo, mas não sincronizou com o comparador:', comparisonError);
+        Alert.alert(
+          'Anúncio salvo',
+          'Seu anúncio foi publicado, mas ainda não entrou no Comparador de Preços. Você pode editar o anúncio para tentar sincronizar novamente.'
+        );
+      }
     } catch (error) {
       console.error('Erro ao publicar anúncio:', error);
       Alert.alert(
@@ -2095,6 +2271,122 @@ async function handleLogoPress() {
     return (
       <>
         {header('Marketplace', 'Produtos, imóveis e oportunidades')}
+
+        <Pressable
+          style={[styles.secondaryButton, { borderColor: C.green, marginBottom: 12 }]}
+          onPress={() => {
+            setComparisonVisible(old => !old);
+            setComparisonSearched(false);
+          }}
+        >
+          <Text style={[styles.secondaryButtonText, { color: C.green }]}>
+            ⚖️ {comparisonVisible ? 'Fechar comparador de preços' : 'COMPARADOR DE PREÇOS'}
+          </Text>
+        </Pressable>
+
+        {comparisonVisible && (
+          <View style={{ backgroundColor: C.card, borderColor: C.border, borderWidth: 1, borderRadius: 16, padding: 14, marginBottom: 16 }}>
+            <Text style={styles.sectionTitle}>Compare ofertas automaticamente</Text>
+            <Text style={styles.subtitle}>
+              A MUVORA reúne anúncios com o mesmo título, categoria e subcategoria. Os preços aparecem do menor para o maior.
+            </Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Qual produto deseja comparar? Ex.: iPhone 15"
+              placeholderTextColor="#82909B"
+              value={comparisonSearch}
+              onChangeText={setComparisonSearch}
+            />
+            <TextInput
+              style={styles.input}
+              placeholder="Sua cidade (para priorizar ofertas locais)"
+              placeholderTextColor="#82909B"
+              value={comparisonCity}
+              onChangeText={setComparisonCity}
+            />
+            <TextInput
+              style={styles.input}
+              placeholder="Estado (opcional, ex.: RO)"
+              placeholderTextColor="#82909B"
+              value={comparisonState}
+              onChangeText={setComparisonState}
+            />
+            <Text style={styles.fieldLabel}>Condição do produto</Text>
+            <View style={styles.chips}>
+              {['Novo', 'Usado'].map(condition => (
+                <Pressable
+                  key={condition}
+                  style={[styles.chip, comparisonCondition === condition && styles.chipSelected]}
+                  onPress={() => {
+                    setComparisonCondition(condition);
+                    setComparisonSearched(false);
+                  }}
+                >
+                  <Text style={styles.chipText}>{condition}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable
+              style={styles.primaryButton}
+              disabled={comparisonLoading}
+              onPress={() => loadPriceComparison(false)}
+            >
+              <Text style={styles.primaryButtonText}>
+                {comparisonLoading ? 'Buscando ofertas...' : 'Comparar preços'}
+              </Text>
+            </Pressable>
+
+            {comparisonSearched && (
+              <>
+                <Text style={styles.sectionTitle}>
+                  {comparisonOffers.length} oferta(s) encontrada(s)
+                </Text>
+                {comparisonOffers.length === 0 ? (
+                  <Text style={styles.empty}>
+                    Nenhuma oferta encontrada nesta cidade para este produto e condição.
+                  </Text>
+                ) : comparisonOffers.map(offer => (
+                  <View key={offer.id} style={{ backgroundColor: C.bg, borderColor: C.border, borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 10 }}>
+                    <Text style={{ color: C.green, fontWeight: '800', fontSize: 12 }}>
+                      {offer.conditions?.condition || comparisonCondition} · {offer.seller_name || 'Anunciante'}
+                    </Text>
+                    <Text style={{ color: C.white, fontSize: 16, fontWeight: '800', marginTop: 4 }}>
+                      {offer.productTitle}
+                    </Text>
+                    <Text style={{ color: C.green, fontSize: 20, fontWeight: '900', marginTop: 4 }}>
+                      {Number(offer.price || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                    </Text>
+                    <Text style={{ color: C.muted, fontSize: 12, marginTop: 5 }}>
+                      📍 {offer.address_label || [offer.city, offer.state].filter(Boolean).join(' - ') || 'Endereço não informado'}
+                    </Text>
+                    <Pressable
+                      style={[styles.secondaryButton, { marginTop: 10, marginBottom: 0 }]}
+                      onPress={() => openComparisonWhatsApp(offer)}
+                    >
+                      <Text style={styles.secondaryButtonText}>💬 Falar com anunciante</Text>
+                    </Pressable>
+                  </View>
+                ))}
+                {!comparisonExpanded && comparisonCity.trim() !== '' && (
+                  <Pressable
+                    style={styles.secondaryButton}
+                    onPress={() => loadPriceComparison(true)}
+                  >
+                    <Text style={styles.secondaryButtonText}>Ver ofertas de outras cidades</Text>
+                  </Pressable>
+                )}
+                {comparisonExpanded && (
+                  <Pressable
+                    style={styles.secondaryButton}
+                    onPress={() => loadPriceComparison(false)}
+                  >
+                    <Text style={styles.secondaryButtonText}>Mostrar somente minha cidade</Text>
+                  </Pressable>
+                )}
+              </>
+            )}
+          </View>
+        )}
 
         <Pressable style={styles.primaryButton} onPress={() => {
           setSelectedCategory('Eletrônicos');
