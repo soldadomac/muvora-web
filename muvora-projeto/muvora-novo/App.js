@@ -486,43 +486,65 @@ const [profilePhotoUploading, setProfilePhotoUploading] = useState(false);
 const [authNewPassword, setAuthNewPassword] = useState('');
 const [authConfirmPassword, setAuthConfirmPassword] = useState('');
 const [authFeedback, setAuthFeedback] = useState(null);
-// VERIFICAR SESSÃO E MONITORAR LOGIN
+// VERIFICAR SESSÃO E MONITORAR LOGIN (EVITA CONDIÇÃO DE CORRIDA)
 useEffect(() => {
   let mounted = true;
+  let authEventReceived = false;
 
-  async function checkSession() {
-    try {
-      const { data, error } = await supabase.auth.getSession();
-
-      if (error) throw error;
-
-      if (mounted) {
-        const sessionUser = data.session?.user ?? null;
-        setAuthUser(sessionUser);
-        if (sessionUser && Platform.OS === 'web' && typeof localStorage !== 'undefined') {
-          try {
-            const savedPattern = JSON.parse(localStorage.getItem('muvora_pattern_v1') || 'null');
-            if (savedPattern?.userId === sessionUser.id) setPatternLocked(true);
-          } catch (e) { console.log('Não foi possível ler o padrão local:', e?.message); }
-        }
-      }
-    } catch (error) {
-      console.log('Erro ao verificar sessão:', error.message);
-    } finally {
-      if (mounted) setAuthLoading(false);
+  const applyInitialPatternLock = (sessionUser) => {
+    if (!sessionUser || Platform.OS !== 'web' || typeof localStorage === 'undefined') {
+      setPatternLocked(false);
+      return;
     }
-  }
-
-  checkSession();
+    try {
+      const savedPattern = JSON.parse(localStorage.getItem('muvora_pattern_v1') || 'null');
+      setPatternLocked(savedPattern?.userId === sessionUser.id);
+    } catch (e) {
+      console.log('Não foi possível ler o padrão local:', e?.message);
+      setPatternLocked(false);
+    }
+  };
 
   const {
     data: { subscription }
   } = supabase.auth.onAuthStateChange((event, session) => {
-    if (mounted) {
-      setAuthUser(session?.user ?? null);
-      setAuthLoading(false);
+    if (!mounted) return;
+    authEventReceived = true;
+    const sessionUser = session?.user ?? null;
+    setAuthUser(sessionUser);
+
+    if (event === 'INITIAL_SESSION') {
+      applyInitialPatternLock(sessionUser);
+    } else if (event === 'SIGNED_IN') {
+      setPatternLocked(false);
+      setPage('home');
+      setActiveTab('Início');
+    } else if (!sessionUser) {
+      setPatternLocked(false);
     }
+
+    setAuthLoading(false);
   });
+
+  async function checkSession() {
+    try {
+      const { data, error } = await supabase.auth.getSession();
+      if (error) throw error;
+
+      // Não deixa uma leitura antiga de sessão sobrescrever um login que acabou de ocorrer.
+      if (mounted && !authEventReceived) {
+        const sessionUser = data.session?.user ?? null;
+        setAuthUser(sessionUser);
+        applyInitialPatternLock(sessionUser);
+      }
+    } catch (error) {
+      console.log('Erro ao verificar sessão:', error.message);
+    } finally {
+      if (mounted && !authEventReceived) setAuthLoading(false);
+    }
+  }
+
+  checkSession();
 
   return () => {
     mounted = false;
@@ -591,6 +613,7 @@ async function handleLogin() {
 
     if (error) throw error;
 
+    setPatternLocked(false);
     setAuthUser(data.user);
     setPage('home');
     setActiveTab('Início');
@@ -825,6 +848,8 @@ async function verifyUnlockPattern() {
     setPatternLocked(false);
     setPatternDots([]);
     setPatternMessage('');
+    setPage('home');
+    setActiveTab('Início');
   } catch (error) {
     setPatternDots([]);
     setPatternMessage(error?.message || 'Não foi possível validar o padrão.');
