@@ -1663,6 +1663,77 @@ async function handleLogoPress() {
     }
   }
 
+  async function openComparisonDetails(offer) {
+    try {
+      let product = products.find(item => String(item.id) === String(offer?.source_id));
+      if (!product && offer?.source_id) {
+        const { data, error } = await supabase
+          .from('marketplace_listings')
+          .select('*')
+          .eq('id', offer.source_id)
+          .maybeSingle();
+        if (error) throw error;
+        if (data) {
+          const details = data.property_details || {};
+          const images = Array.isArray(data.images)
+            ? data.images.map(image => typeof image === 'string' ? { uri: image, name: 'Foto do anúncio' } : image)
+            : [];
+          product = {
+            id: data.id,
+            title: data.title || offer.productTitle || '',
+            category: data.category || offer.category || '',
+            subcategory: data.subcategory || '',
+            price: Number(data.price) || Number(offer.price) || 0,
+            seller: data.seller_type === 'Loja' ? 'Loja' : 'Vendedor',
+            type: data.seller_type || 'Pessoa física',
+            icon: '📦',
+            description: data.description || '',
+            images,
+            condition: data.condition || offer.conditions?.condition || '',
+            location: data.address || [data.city, data.state].filter(Boolean).join(' - '),
+            propertyPurpose: details.propertyPurpose || '',
+            bedrooms: details.bedrooms ?? '',
+            bathrooms: details.bathrooms ?? '',
+            parkingSpaces: details.parkingSpaces ?? '',
+            area: details.area ?? '',
+            landArea: details.landArea ?? '',
+            condominium: details.condominium || '',
+            iptu: details.iptu || '',
+            productDetails: details.productDetails || {},
+            address: {
+              street: data.street || '',
+              number: data.number || '',
+              zip: data.postal_code || '',
+              neighborhood: data.neighborhood || '',
+              city: data.city || '',
+              state: data.state || ''
+            },
+            addressStreet: data.street || '',
+            addressNumber: data.number || '',
+            addressZip: data.postal_code || '',
+            addressNeighborhood: data.neighborhood || '',
+            addressCity: data.city || '',
+            addressState: data.state || '',
+            sellerWhatsApp: data.whatsapp || offer.conditions?.whatsapp || '',
+            coordinates: data.latitude != null && data.longitude != null
+              ? { latitude: data.latitude, longitude: data.longitude }
+              : null,
+            userId: data.user_id,
+            createdAt: data.created_at
+          };
+        }
+      }
+      if (!product) {
+        Alert.alert('Detalhes indisponíveis', 'Não foi possível carregar os detalhes deste anúncio. Tente novamente.');
+        return;
+      }
+      openProduct(product);
+    } catch (error) {
+      console.error('Erro ao abrir detalhes da oferta:', error);
+      Alert.alert('Não foi possível abrir os detalhes', error?.message || 'Tente novamente.');
+    }
+  }
+
   function openComparisonWhatsApp(offer) {
     const phone = normalizeWhatsApp(offer?.conditions?.whatsapp);
     if (!phone) {
@@ -2538,12 +2609,20 @@ async function handleLogoPress() {
                     <Text style={{ color: C.muted, fontSize: 12, marginTop: 5 }}>
                       📍 {offer.address_label || [offer.city, offer.state].filter(Boolean).join(' - ') || 'Endereço não informado'}
                     </Text>
-                    <Pressable
-                      style={[styles.secondaryButton, { marginTop: 10, marginBottom: 0 }]}
-                      onPress={() => openComparisonWhatsApp(offer)}
-                    >
-                      <Text style={styles.secondaryButtonText}>💬 Falar com anunciante</Text>
-                    </Pressable>
+                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                      <Pressable
+                        style={[styles.secondaryButton, { flex: 1, marginTop: 0, marginBottom: 0, borderColor: C.green }]}
+                        onPress={() => openComparisonDetails(offer)}
+                      >
+                        <Text style={[styles.secondaryButtonText, { color: C.green }]}>👁️ Ver detalhes</Text>
+                      </Pressable>
+                      <Pressable
+                        style={[styles.secondaryButton, { flex: 1, marginTop: 0, marginBottom: 0 }]}
+                        onPress={() => openComparisonWhatsApp(offer)}
+                      >
+                        <Text style={styles.secondaryButtonText}>💬 Falar com anunciante</Text>
+                      </Pressable>
+                    </View>
                   </View>
                 ))}
                 {!comparisonExpanded && comparisonCity.trim() !== '' && (
