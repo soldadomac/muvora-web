@@ -956,7 +956,7 @@ async function handleLogout() {
   const [businessForm, setBusinessForm] = useState({
     business_type: 'Barbearia', name: '', contact_phone: '',
     street_address: '', address_number: '', neighborhood: '', postal_code: '',
-    city: '', state: '', description: ''
+    city: '', state: '', description: '', gps_latitude: null, gps_longitude: null
   });
   const [businessManagerLoading, setBusinessManagerLoading] = useState(false);
   const [businessStaff, setBusinessStaff] = useState([]);
@@ -5862,102 +5862,84 @@ async function handleLogoPress() {
   async function getBusinessRegistrationLocation() {
     setIsGettingBusinessLocation(true);
     try {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (permission.status !== 'granted') {
-        Alert.alert('Permissão necessária', 'Autorize o acesso à localização para preencher o endereço da empresa.');
-        return;
-      }
-
-      let position;
-      try {
-        position = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.High,
-          mayShowUserSettingsDialog: true
+      let coords;
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
+        const position = await new Promise((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(
+            resolve,
+            error => reject(new Error(
+              error.code === 1 ? 'Permita o acesso à localização nas configurações do navegador.' :
+              error.code === 2 ? 'O aparelho não conseguiu determinar sua localização. Ative o GPS e tente novamente.' :
+              'A localização demorou demais. Tente novamente em um local com melhor sinal.'
+            )),
+            { enableHighAccuracy: true, timeout: 25000, maximumAge: 0 }
+          );
         });
-      } catch {
-        position = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
-          mayShowUserSettingsDialog: true
-        });
-      }
-
-      const coords = {
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude
-      };
-      const normalize = (address = {}) => ({
-        street: address.street || address.road || address.pedestrian || address.residential || address.name || '',
-        number: address.streetNumber || address.house_number || address.housenumber || '',
-        postal: address.postalCode || address.postcode || '',
-        neighborhood: address.district || address.neighbourhood || address.neighborhood || address.suburb || address.quarter || address.locality || '',
-        city: address.city || address.town || address.village || address.municipality || address.county || address.subregion || '',
-        state: address.region || address.state || address.state_district || ''
-      });
-
-      let place = null;
-      try {
-        const results = await Location.reverseGeocodeAsync(coords);
-        if (results?.[0]) place = normalize(results[0]);
-      } catch {}
-
-      if (!place?.city || !place?.state || !place?.street) {
+        coords = {
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude
+        };
+      } else {
+        const permission = await Location.requestForegroundPermissionsAsync();
+        if (permission.status !== 'granted') {
+          throw new Error('Permita o acesso à localização para preencher o endereço da empresa.');
+        }
+        let position;
         try {
-          const url = new URL('https://photon.komoot.io/reverse');
-          url.searchParams.set('lat', String(coords.latitude));
-          url.searchParams.set('lon', String(coords.longitude));
-          url.searchParams.set('lang', 'pt');
-          const response = await fetch(url.toString());
-          if (response.ok) {
-            const data = await response.json();
-            const p = data?.features?.[0]?.properties;
-            if (p) {
-              const fallback = normalize({
-                street: p.street || p.name,
-                streetNumber: p.housenumber,
-                postalCode: p.postcode,
-                district: p.district || p.suburb || p.locality,
-                city: p.city || p.town || p.village || p.county,
-                region: p.state
-              });
-              place = Object.fromEntries(Object.keys(fallback).map(key => [
-                key, place?.[key] || fallback[key] || ''
-              ]));
-            }
-          }
-        } catch {}
+          position = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.High,
+            mayShowUserSettingsDialog: true
+          });
+        } catch {
+          position = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+            mayShowUserSettingsDialog: true
+          });
+        }
+        coords = {
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude
+        };
       }
 
+      const { data, error } = await supabase.functions.invoke('business-reverse-geocode', {
+        body: coords
+      });
+      if (error) throw new Error(data?.error || error.message || 'Falha ao consultar o endereço.');
+      if (data?.error) throw new Error(data.error);
+      const place = data?.address;
       if (!place || !(place.street || place.city || place.neighborhood)) {
-        Alert.alert('Endereço não encontrado', 'O GPS localizou sua posição, mas não foi possível identificar o endereço. Você pode preencher os campos manualmente.');
-        return;
+        throw new Error('O Google Maps não encontrou um endereço para esta posição. Você pode preencher os campos manualmente.');
       }
 
       setBusinessForm(current => ({
         ...current,
-        street_address: current.street_address || place.street,
-        address_number: current.address_number || place.number,
-        neighborhood: current.neighborhood || place.neighborhood,
-        postal_code: current.postal_code || place.postal,
-        city: current.city || place.city,
-        state: current.state || place.state
+        street_address: current.street_address || place.street || '',
+        address_number: current.address_number || place.number || '',
+        neighborhood: current.neighborhood || place.neighborhood || '',
+        postal_code: current.postal_code || place.postal_code || '',
+        city: current.city || place.city || '',
+        state: current.state || place.state || '',
+        gps_latitude: coords.latitude,
+        gps_longitude: coords.longitude
       }));
 
       const missing = [
         !place.street && 'rua',
         !place.number && 'número',
         !place.neighborhood && 'bairro',
-        !place.postal && 'CEP',
+        !place.postal_code && 'CEP',
         !place.city && 'cidade',
         !place.state && 'estado'
       ].filter(Boolean);
       Alert.alert(
-        missing.length ? 'Endereço localizado parcialmente' : 'Endereço localizado',
+        missing.length ? 'Localização encontrada parcialmente' : 'Endereço localizado!',
         missing.length
-          ? 'Preenchemos os dados encontrados. Complete ou corrija os campos que faltarem.'
-          : 'Preenchemos o endereço da empresa. Confira os dados antes de cadastrar.'
+          ? 'Preenchemos os dados disponíveis. Complete os campos que faltarem e confira o endereço.'
+          : 'Endereço preenchido pelo Google Maps. Confira os dados antes de cadastrar.'
       );
     } catch (error) {
-      Alert.alert('Erro ao localizar endereço', error?.message || 'Verifique se o GPS está ativado e tente novamente.');
+      Alert.alert('Não foi possível localizar', error?.message || 'Ative o GPS e tente novamente.');
     } finally {
       setIsGettingBusinessLocation(false);
     }
@@ -5985,6 +5967,8 @@ async function handleLogoPress() {
           address_number: businessForm.address_number.trim() || null,
           neighborhood: businessForm.neighborhood.trim() || null,
           postal_code: businessForm.postal_code.trim() || null,
+          gps_latitude: businessForm.gps_latitude,
+          gps_longitude: businessForm.gps_longitude,
           city: businessForm.city.trim(),
           state: businessForm.state.trim().toUpperCase(),
           description: businessForm.description.trim() || null,
@@ -6055,6 +6039,13 @@ async function handleLogoPress() {
     return (
       <>
         {header('Cadastrar negócio', 'Comece criando o espaço da sua empresa')}
+        <View style={{ backgroundColor: C.darkGreen, borderWidth: 1, borderColor: C.green, borderRadius: 15, padding: 15, marginBottom: 14 }}>
+          <Text style={{ color: C.white, fontSize: 14, fontWeight: '900', marginBottom: 6 }}>📍 Endereço da empresa</Text>
+          <Text style={{ color: '#C1E2DC', fontSize: 11, lineHeight: 17, marginBottom: 12 }}>Use o GPS do aparelho para localizar o endereço e preencher os campos automaticamente.</Text>
+          <Pressable disabled={isGettingBusinessLocation} style={[styles.primaryButton, { marginVertical: 0, opacity: isGettingBusinessLocation ? 0.65 : 1 }]} onPress={getBusinessRegistrationLocation}>
+            <Text style={styles.primaryButtonText}>{isGettingBusinessLocation ? 'Buscando sua localização...' : '📍 USAR MINHA LOCALIZAÇÃO'}</Text>
+          </Pressable>
+        </View>
         <Text style={styles.sectionTitle}>Qual é o tipo do seu negócio?</Text>
         <Text style={styles.subtitle}>Escolha a categoria que mais combina com sua atividade.</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
@@ -6069,10 +6060,7 @@ async function handleLogoPress() {
           ))}
         </View>
         <Text style={styles.sectionTitle}>Dados do negócio</Text>
-        <Pressable disabled={isGettingBusinessLocation} style={[styles.secondaryButton, { opacity: isGettingBusinessLocation ? 0.6 : 1, marginBottom: 15 }]} onPress={getBusinessRegistrationLocation}>
-          <Text style={styles.secondaryButtonText}>{isGettingBusinessLocation ? 'Localizando endereço...' : '📍 Usar minha localização GPS'}</Text>
-        </Pressable>
-        <Text style={styles.subtitle}>O GPS pode preencher o endereço automaticamente. Confira e edite os dados se necessário.</Text>
+        <Text style={styles.subtitle}>Confira e edite o endereço preenchido automaticamente, se necessário.</Text>
         {[
           ['name', 'Nome da empresa ou profissional', 'Ex.: Barbearia do João'],
           ['contact_phone', 'WhatsApp de contato', '(00) 00000-0000'],
