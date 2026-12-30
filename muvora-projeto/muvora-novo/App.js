@@ -758,6 +758,19 @@ function selectPatternDot(index) {
   setPatternDots(current => current.includes(index) ? current : [...current, index]);
 }
 
+function selectPatternFromTouch(event) {
+  const x = event?.locationX;
+  const y = event?.locationY;
+  if (typeof x !== 'number' || typeof y !== 'number') return;
+  const col = Math.round((x - 42) / 84);
+  const row = Math.round((y - 38) / 76);
+  if (col < 0 || col > 2 || row < 0 || row > 2) return;
+  const centerX = 42 + col * 84;
+  const centerY = 38 + row * 76;
+  if (Math.hypot(x - centerX, y - centerY) > 29) return;
+  selectPatternDot(row * 3 + col);
+}
+
 async function saveUnlockPattern() {
   const value = patternDots.join('-');
   if (patternDots.length < 4) {
@@ -829,13 +842,20 @@ function disableUnlockPattern() {
 function renderPatternGrid(onComplete, mode = 'setup') {
   return (
     <View style={{ width: 252, alignSelf: 'center', marginVertical: 14 }}>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }}>
+      <View
+        onStartShouldSetResponder={() => true}
+        onMoveShouldSetResponder={() => true}
+        onResponderGrant={event => selectPatternFromTouch(event.nativeEvent)}
+        onResponderMove={event => selectPatternFromTouch(event.nativeEvent)}
+        onResponderTerminationRequest={() => false}
+        style={{ width: 252, height: 228, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignContent: 'center' }}
+      >
         {Array.from({ length: 9 }, (_, index) => (
-          <Pressable key={index} onPress={() => selectPatternDot(index)} style={{ width: 84, height: 76, alignItems: 'center', justifyContent: 'center' }}>
+          <View key={index} style={{ width: 84, height: 76, alignItems: 'center', justifyContent: 'center' }}>
             <View style={{ width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: patternDots.includes(index) ? C.green : '#70808B', backgroundColor: patternDots.includes(index) ? C.green : C.card, alignItems: 'center', justifyContent: 'center' }}>
               {patternDots.includes(index) && <Text style={{ color: C.bg, fontSize: 11, fontWeight: '900' }}>{patternDots.indexOf(index) + 1}</Text>}
             </View>
-          </Pressable>
+          </View>
         ))}
       </View>
       <Pressable onPress={mode === 'unlock' ? verifyUnlockPattern : saveUnlockPattern} style={{ backgroundColor: C.green, padding: 13, borderRadius: 11, alignItems: 'center', marginTop: 8 }}>
