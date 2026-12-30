@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, TextInput, ScrollView, Pressable,
-  StyleSheet, SafeAreaView, StatusBar, Alert, Image, Linking
+  StyleSheet, SafeAreaView, StatusBar, Alert, Image, Linking, Platform
 } from 'react-native';
 
 import * as ImagePicker from 'expo-image-picker';
@@ -21,6 +21,27 @@ function formatCurrencyInput(value) {
   return new Intl.NumberFormat('pt-BR', {
     style: 'currency', currency: 'BRL'
   }).format(Number(digits) / 100);
+}
+function base64ToUint8Array(base64) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const clean = String(base64 || '').replace(/[^A-Za-z0-9+/]/g, '');
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  const outputLength = Math.floor(clean.length * 3 / 4) - padding;
+  const bytes = new Uint8Array(Math.max(0, outputLength));
+  let buffer = 0;
+  let bits = 0;
+  let offset = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const value = alphabet.indexOf(clean[i]);
+    if (value < 0) continue;
+    buffer = (buffer << 6) | value;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      if (offset < bytes.length) bytes[offset++] = (buffer >> bits) & 0xff;
+    }
+  }
+  return bytes;
 }
 function normalizeWhatsApp(value) {
   let digits = String(value || '').replace(/\D/g, '');
@@ -325,6 +346,10 @@ const [authMode, setAuthMode] = useState('login');
 const [authEmail, setAuthEmail] = useState('');
 const [authPassword, setAuthPassword] = useState('');
 const [authName, setAuthName] = useState('');
+const [profileData, setProfileData] = useState({ full_name: '', phone: '', avatar_url: '' });
+const [profileLoading, setProfileLoading] = useState(false);
+const [profileSaving, setProfileSaving] = useState(false);
+const [profilePhotoUploading, setProfilePhotoUploading] = useState(false);
 const [authNewPassword, setAuthNewPassword] = useState('');
 const [authConfirmPassword, setAuthConfirmPassword] = useState('');
 // VERIFICAR SESSÃO E MONITORAR LOGIN
@@ -363,6 +388,51 @@ useEffect(() => {
     subscription.unsubscribe();
   };
 }, []);
+
+// CARREGAR E GARANTIR O PERFIL DO USUÁRIO
+useEffect(() => {
+  if (!authUser?.id) {
+    setProfileData({ full_name: '', phone: '', avatar_url: '' });
+    return;
+  }
+  let active = true;
+  async function loadProfile() {
+    setProfileLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('profiles').select('id, full_name, phone, avatar_url, account_type')
+        .eq('id', authUser.id).maybeSingle();
+      if (error) throw error;
+      let profile = data;
+      if (!profile) {
+        const initialProfile = {
+          id: authUser.id,
+          full_name: authUser.user_metadata?.full_name || authUser.email?.split('@')[0] || '',
+          phone: '', avatar_url: ''
+        };
+        const { data: created, error: createError } = await supabase
+          .from('profiles').upsert(initialProfile, { onConflict: 'id' })
+          .select('id, full_name, phone, avatar_url, account_type').single();
+        if (createError) throw createError;
+        profile = created;
+      }
+      if (active) setProfileData({
+        full_name: profile.full_name || '',
+        phone: profile.phone || '',
+        avatar_url: profile.avatar_url || ''
+      });
+    } catch (error) {
+      console.log('Erro ao carregar perfil:', error.message);
+      if (active) setProfileData({
+        full_name: authUser.user_metadata?.full_name || '', phone: '', avatar_url: ''
+      });
+    } finally {
+      if (active) setProfileLoading(false);
+    }
+  }
+  loadProfile();
+  return () => { active = false; };
+}, [authUser?.id]);
 // ENTRAR NA MUVORA
 async function handleLogin() {
   if (!authEmail.trim() || !authPassword) {
@@ -483,42 +553,7 @@ async function handleLogout() {
     Alert.alert('Erro ao sair', error.message);
   }
 }
-// VERIFICAR SESSÃO E MONITORAR LOGIN
-useEffect(() => {
-  let mounted = true;
 
-  async function checkSession() {
-    try {
-      const { data, error } = await supabase.auth.getSession();
-
-      if (error) throw error;
-
-      if (mounted) {
-        setAuthUser(data.session?.user ?? null);
-      }
-    } catch (error) {
-      console.log('Erro ao verificar sessão:', error.message);
-    } finally {
-      if (mounted) setAuthLoading(false);
-    }
-  }
-
-  checkSession();
-
-  const {
-    data: { subscription }
-  } = supabase.auth.onAuthStateChange((event, session) => {
-    if (mounted) {
-      setAuthUser(session?.user ?? null);
-      setAuthLoading(false);
-    }
-  });
-
-  return () => {
-    mounted = false;
-    subscription.unsubscribe();
-  };
-}, []);
   const [statusBanco, setStatusBanco] = useState('Verificando conexão...');
   const [page, setPage] = useState('home');
   const [activeTab, setActiveTab] = useState('Início');
@@ -531,6 +566,35 @@ useEffect(() => {
   const [favorites, setFavorites] = useState([]);
 
   const [products, setProducts] = useState(initialProducts);
+  const [editingListing, setEditingListing] = useState(null);
+  const [savingListing, setSavingListing] = useState(false);
+  const [premiumListingIds, setPremiumListingIds] = useState([]);
+
+  // Somente campanhas com pagamento confirmado e período ativo entram nos destaques.
+  useEffect(() => {
+    let active = true;
+    async function loadPaidPromotions() {
+      try {
+        const now = new Date().toISOString();
+        const { data, error } = await supabase
+          .from('marketplace_promotions')
+          .select('listing_id')
+          .or('payment_status.eq.paid,is_demo.eq.true')
+          .eq('status', 'active')
+          .not('starts_at', 'is', null)
+          .not('ends_at', 'is', null)
+          .lte('starts_at', now)
+          .gt('ends_at', now);
+        if (error) throw error;
+        if (active) setPremiumListingIds((data || []).map(item => String(item.listing_id)));
+      } catch (error) {
+        console.log('Não foi possível carregar anúncios Premium:', error.message);
+        if (active) setPremiumListingIds([]);
+      }
+    }
+    loadPaidPromotions();
+    return () => { active = false; };
+  }, []);
 
   // CARREGAR ANÚNCIOS PUBLICADOS NO SUPABASE
   useEffect(() => {
@@ -665,6 +729,7 @@ useEffect(() => {
   const [isPickingMedia, setIsPickingMedia] = useState(false);
 
   const [selectedBillingItem, setSelectedBillingItem] = useState(null);
+  const [promotionListing, setPromotionListing] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('Pix');
   const [purchases, setPurchases] = useState([]);
   const [paymentStatus, setPaymentStatus] = useState(
@@ -796,7 +861,9 @@ useEffect(() => {
       }
 
       const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced
+        accuracy: Location.Accuracy.High,
+        // No Android, permite solicitar o modo de localização aprimorada (GPS + Wi-Fi + rede).
+        mayShowUserSettingsDialog: true
       });
 
       const coords = {
@@ -806,23 +873,78 @@ useEffect(() => {
 
       setProductCoordinates(coords);
 
-      const places = await Location.reverseGeocodeAsync(coords);
-      const place = places?.[0];
+      let place = null;
+      let formattedAddressFromProvider = '';
+
+      if (Platform.OS === 'web') {
+        // expo-location não oferece reverse geocoding no navegador (Web).
+        // No site publicado, consultar Photon/OSM para converter as coordenadas em endereço.
+        const reverseUrl = new URL('https://photon.komoot.io/reverse');
+        reverseUrl.searchParams.set('lat', String(coords.latitude));
+        reverseUrl.searchParams.set('lon', String(coords.longitude));
+        reverseUrl.searchParams.set('lang', 'pt');
+
+        const response = await fetch(reverseUrl.toString());
+        if (!response.ok) {
+          throw new Error(`O serviço de endereços respondeu com erro (${response.status}).`);
+        }
+
+        const result = await response.json();
+        const properties = result?.features?.[0]?.properties;
+        if (properties) {
+          place = {
+            street: properties.street || properties.name || '',
+            streetNumber: properties.housenumber || '',
+            postalCode: properties.postcode || '',
+            district: properties.district || properties.suburb || properties.locality || '',
+            city: properties.city || properties.town || properties.village || properties.county || '',
+            region: properties.state || ''
+          };
+          formattedAddressFromProvider = [
+            properties.name,
+            properties.housenumber,
+            properties.street,
+            properties.district || properties.suburb,
+            properties.city || properties.town || properties.village,
+            properties.state,
+            properties.postcode,
+            properties.country
+          ].filter(Boolean).join(', ');
+        }
+      } else {
+        const places = await Location.reverseGeocodeAsync(coords);
+        place = places?.[0] || null;
+      }
 
       if (!place) {
         Alert.alert(
           'Endereço não encontrado',
-          'O GPS encontrou sua posição, mas não conseguiu identificar o endereço. Você pode preencher os campos manualmente.'
+          'O aparelho encontrou as coordenadas, mas o serviço de endereços não retornou um endereço. Preencha os campos manualmente.'
         );
         return;
       }
 
-      const gpsStreet = place.street || place.name || '';
-      const gpsNumber = place.streetNumber || '';
-      const gpsZip = place.postalCode || '';
-      const gpsNeighborhood = place.district || place.subregion || '';
-      const gpsCity = place.city || place.subregion || place.district || '';
-      const gpsState = place.region || '';
+      // O Android também pode devolver o endereço completo em formattedAddress,
+      // mesmo quando rua, número ou CEP vêm separados como null.
+      const formattedAddress = String(place.formattedAddress || formattedAddressFromProvider || '').trim();
+      const formattedParts = formattedAddress
+        .split(',')
+        .map(part => part.trim())
+        .filter(Boolean);
+      const formattedNumber = formattedParts
+        .slice(1)
+        .map(part => part.match(/^(\d+[A-Za-z]?)\b/)?.[1] || '')
+        .find(Boolean) || '';
+      const formattedZip = formattedAddress.match(/\b\d{5}-?\d{3}\b/)?.[0] || '';
+
+      // Não inventar dados: usar o endereço formatado apenas como fallback
+      // quando o provedor não preencher os campos estruturados.
+      const gpsStreet = String(place.street || place.name || formattedParts[0] || '').trim();
+      const gpsNumber = String(place.streetNumber || formattedNumber || '').trim();
+      const gpsZip = String(place.postalCode || formattedZip || '').trim();
+      const gpsNeighborhood = String(place.district || '').trim();
+      const gpsCity = String(place.city || place.subregion || '').trim();
+      const gpsState = String(place.region || '').trim();
 
       setAddressStreet(old => old.trim() ? old : gpsStreet);
       setAddressNumber(old => old.trim() ? old : gpsNumber);
@@ -831,15 +953,24 @@ useEffect(() => {
       setAddressCity(old => old.trim() ? old : gpsCity);
       setAddressState(old => old.trim() ? old : gpsState);
 
-      const foundAddress = [
+      const foundAddress = formattedAddress || [
         gpsStreet, gpsNumber, gpsNeighborhood, gpsCity, gpsState, gpsZip
       ].filter(Boolean).join(', ');
+      const missingFields = [
+        !gpsStreet && 'rua',
+        !gpsNumber && 'número',
+        !gpsZip && 'CEP',
+        !gpsNeighborhood && 'bairro',
+        !gpsCity && 'cidade',
+        !gpsState && 'estado'
+      ].filter(Boolean);
 
       Alert.alert(
-        'Localização encontrada',
-        foundAddress
-          ? `O GPS identificou:\n${foundAddress}\n\nConfira os dados antes de publicar.`
-          : 'Não conseguimos identificar os detalhes do endereço. Preencha os campos manualmente.'
+        missingFields.length ? 'Localização parcial' : 'Localização encontrada',
+        `${foundAddress || 'As coordenadas foram obtidas.'}` +
+          (missingFields.length
+            ? `\n\nO serviço de mapas não retornou: ${missingFields.join(', ')}. Complete esses campos manualmente.`
+            : '\n\nConfira os dados antes de publicar.')
       );
     } catch (error) {
       Alert.alert(
@@ -894,13 +1025,18 @@ useEffect(() => {
         mediaTypes: ['images'],
         allowsMultipleSelection: true,
         selectionLimit: 8,
-        quality: 0.85
+        quality: 0.85,
+        base64: true
       });
 
       if (result.canceled || !result.assets) return;
 
       const newImages = result.assets.map(asset => ({
         uri: asset.uri,
+        // Manter os bytes retornados pelo ImagePicker: publishDemo usa base64
+        // para enviar a imagem ao Supabase Storage no React Native.
+        base64: asset.base64 || null,
+        mimeType: asset.mimeType || 'image/jpeg',
         name: asset.fileName || 'Foto do anúncio'
       }));
 
@@ -912,6 +1048,92 @@ useEffect(() => {
 
   function removeProductImage(index) {
     setProductImages(old => old.filter((_, i) => i !== index));
+  }
+
+  function startEditListing(product) {
+    if (!product?.id || !authUser?.id || String(product.userId) !== String(authUser.id)) {
+      Alert.alert('Acesso não permitido', 'Você só pode alterar anúncios publicados pela sua conta.');
+      return;
+    }
+    setEditingListing(product);
+    setSellerType(product.type || 'Pessoa física');
+    setSelectedCategory(product.category || 'Outros produtos');
+    setSelectedSubcategory(product.subcategory || '');
+    setNewTitle(product.title || '');
+    setNewDescription(product.description || '');
+    const cents = typeof product.price === 'number'
+      ? Math.round(product.price * 100)
+      : String(product.price || '').replace(/\D/g, '');
+    setNewPrice(formatCurrencyInput(cents));
+    setProductImages((product.images || []).map(image => ({
+      uri: typeof image === 'string' ? image : image.uri,
+      name: typeof image === 'string' ? 'Foto do anúncio' : (image.name || 'Foto do anúncio'),
+      base64: null
+    })).filter(image => image.uri));
+    setProductCondition(product.condition || 'Novo');
+    setSellerWhatsApp(product.sellerWhatsApp || '');
+    setAddressStreet(product.addressStreet || product.address?.street || '');
+    setAddressNumber(product.addressNumber || product.address?.number || '');
+    setAddressZip(product.addressZip || product.address?.zip || '');
+    setAddressNeighborhood(product.addressNeighborhood || product.address?.neighborhood || '');
+    setAddressCity(product.addressCity || product.address?.city || '');
+    setAddressState(product.addressState || product.address?.state || '');
+    setProductCoordinates(product.coordinates || null);
+    setPropertyPurpose(product.propertyPurpose || 'Venda');
+    setPropertyBedrooms(String(product.bedrooms ?? ''));
+    setPropertyBathrooms(String(product.bathrooms ?? ''));
+    setPropertyParking(String(product.parkingSpaces ?? ''));
+    setPropertyArea(String(product.area ?? ''));
+    setPropertyAreaLand(String(product.landArea ?? ''));
+    setPropertyCondominium(product.condominium || '');
+    setPropertyIptu(product.iptu || '');
+    setPage('publish');
+  }
+
+  function cancelEditListing() {
+    setEditingListing(null);
+    setProductImages([]);
+    setNewTitle('');
+    setNewDescription('');
+    setNewPrice('');
+    setPage('myAds');
+  }
+
+  async function deleteMarketplaceListing(product) {
+    console.log('[MUVORA] Clique em excluir anúncio:', product?.id);
+
+    if (!product?.id || !authUser?.id || String(product.userId) !== String(authUser.id)) {
+      const message = 'Não foi possível identificar este anúncio como seu. Atualize a página e tente novamente.';
+      if (Platform.OS === 'web') globalThis.alert?.(message);
+      else Alert.alert('Acesso não permitido', message);
+      return;
+    }
+
+    // A exclusão é executada diretamente. Evita depender de confirm()/Alert,
+    // que podem não abrir em alguns navegadores móveis.
+    try {
+      const { data, error } = await supabase
+        .from('marketplace_listings')
+        .delete()
+        .eq('id', product.id)
+        .eq('user_id', authUser.id)
+        .select('id');
+
+      if (error) throw error;
+      if (!data || data.length === 0) {
+        throw new Error('O banco não confirmou a exclusão. Verifique sua conexão e tente novamente.');
+      }
+
+      setProducts(old => old.filter(item => String(item.id) !== String(product.id)));
+      setPremiumListingIds(old => old.filter(id => String(id) !== String(product.id)));
+      if (Platform.OS === 'web') globalThis.alert?.('Anúncio excluído com sucesso.');
+      else Alert.alert('Anúncio excluído', 'O anúncio foi removido do Marketplace.');
+    } catch (error) {
+      console.error('[MUVORA] Erro ao excluir anúncio:', error);
+      const message = error?.message || 'Ocorreu um erro inesperado.';
+      if (Platform.OS === 'web') globalThis.alert?.('Não foi possível excluir o anúncio: ' + message);
+      else Alert.alert('Não foi possível excluir', message);
+    }
   }
 
   function changeMarketplaceCategory(category) {
@@ -1086,6 +1308,7 @@ async function handleLogoPress() {
   }
 
   async function publishDemo() {
+    if (savingListing) return;
     if (!newTitle.trim() || !newPrice.trim()) {
       Alert.alert('Atenção', 'Preencha o título e o preço.');
       return;
@@ -1181,7 +1404,9 @@ async function handleLogoPress() {
       coordinates: productCoordinates
     };
 
-    // Salva as fotos no Supabase Storage e o anúncio no banco.
+    // Preserva URLs das fotos existentes e envia somente as novas.
+    let publishStage = 'preparação do anúncio';
+    setSavingListing(true);
     try {
       if (!authUser?.id) {
         Alert.alert('Sessão necessária', 'Entre na sua conta para publicar o anúncio.');
@@ -1191,28 +1416,38 @@ async function handleLogoPress() {
       const uploadedImages = [];
 
       for (let i = 0; i < (newProduct.images || []).length; i++) {
+        publishStage = `envio da foto ${i + 1}`;
         const photo = newProduct.images[i];
-        const response = await fetch(photo.uri);
-
-        if (!response.ok) {
-          throw new Error('Não foi possível ler uma das fotos selecionadas.');
+        if (photo.uri && /^https?:\/\//i.test(photo.uri) && !photo.base64) {
+          uploadedImages.push({ uri: photo.uri, name: photo.name || 'Foto do anúncio' });
+          continue;
+        }
+        if (!photo.base64) {
+          throw new Error('Não foi possível preparar uma das fotos. Remova essa foto e selecione-a novamente.');
         }
 
-        const blob = await response.blob();
-        const originalPath = String(photo.uri || '').split('?')[0];
-        let extension = originalPath.split('.').pop().toLowerCase();
-
-        if (!['jpg', 'jpeg', 'png', 'webp'].includes(extension)) {
-          extension = 'jpg';
+        // Envia bytes decodificados, sem depender de Blob criado de uma URI local.
+        const imageBytes = base64ToUint8Array(photo.base64);
+        if (!imageBytes.length) {
+          throw new Error('Uma das fotos selecionadas está vazia ou em formato inválido.');
         }
 
-        const filePath = `${authUser.id}/${Date.now()}-${i}.${extension}`;
-        const contentType = blob.type || `image/${extension === 'jpg' ? 'jpeg' : extension}`;
+        const mimeType = String(photo.mimeType || 'image/jpeg').toLowerCase();
+        const mimeExtension = {
+          'image/jpeg': 'jpg',
+          'image/jpg': 'jpg',
+          'image/png': 'png',
+          'image/webp': 'webp',
+          'image/heic': 'heic',
+          'image/heif': 'heic'
+        };
+        const extension = mimeExtension[mimeType] || 'jpg';
+        const filePath = `${authUser.id}/${Date.now()}-${i}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
 
         const { error: uploadError } = await supabase.storage
           .from('muvora-listing-images')
-          .upload(filePath, blob, {
-            contentType,
+          .upload(filePath, imageBytes.buffer, {
+            contentType: mimeExtension[mimeType] ? mimeType : 'image/jpeg',
             upsert: false
           });
 
@@ -1234,55 +1469,56 @@ async function handleLogoPress() {
         ? newProduct.price
         : Number(String(newProduct.price || '').replace(/\D/g, '')) / 100;
 
-      const { data: savedListing, error: saveError } = await supabase
-        .from('marketplace_listings')
-        .insert({
-          user_id: authUser.id,
-          seller_type: newProduct.type || 'Pessoa física',
-          title: newProduct.title,
-          description: newProduct.description || '',
-          category: newProduct.category || '',
-          subcategory: newProduct.subcategory || '',
-          price: priceValue,
-          images: uploadedImages,
-          condition: newProduct.condition || '',
-          whatsapp: newProduct.sellerWhatsApp || '',
-          address: newProduct.location || '',
-          street: newProduct.addressStreet || '',
-          number: newProduct.addressNumber || '',
-          postal_code: newProduct.addressZip || '',
-          neighborhood: newProduct.addressNeighborhood || '',
-          city: newProduct.addressCity || '',
-          state: newProduct.addressState || '',
-          latitude: newProduct.coordinates?.latitude ?? newProduct.coordinates?.lat ?? null,
-          longitude: newProduct.coordinates?.longitude ?? newProduct.coordinates?.lng ?? null,
-          property_details: {
-            propertyPurpose: newProduct.propertyPurpose || '',
-            bedrooms: newProduct.bedrooms ?? null,
-            bathrooms: newProduct.bathrooms ?? null,
-            parkingSpaces: newProduct.parkingSpaces ?? null,
-            area: newProduct.area ?? null,
-            landArea: newProduct.landArea ?? null,
-            condominium: newProduct.condominium || '',
-            iptu: newProduct.iptu || ''
-          }
-        })
-        .select()
-        .single();
-
-      if (saveError) throw saveError;
-
+      publishStage = editingListing ? 'atualização do anúncio no banco de dados' : 'gravação do anúncio no banco de dados';
+      const listingPayload = {
+        seller_type: newProduct.type || 'Pessoa física',
+        title: newProduct.title, description: newProduct.description || '',
+        category: newProduct.category || '', subcategory: newProduct.subcategory || '',
+        price: priceValue, images: uploadedImages, condition: newProduct.condition || '',
+        whatsapp: newProduct.sellerWhatsApp || '', address: newProduct.location || '',
+        street: newProduct.addressStreet || '', number: newProduct.addressNumber || '',
+        postal_code: newProduct.addressZip || '', neighborhood: newProduct.addressNeighborhood || '',
+        city: newProduct.addressCity || '', state: newProduct.addressState || '',
+        latitude: newProduct.coordinates?.latitude ?? newProduct.coordinates?.lat ?? null,
+        longitude: newProduct.coordinates?.longitude ?? newProduct.coordinates?.lng ?? null,
+        property_details: {
+          propertyPurpose: newProduct.propertyPurpose || '', bedrooms: newProduct.bedrooms ?? null,
+          bathrooms: newProduct.bathrooms ?? null, parkingSpaces: newProduct.parkingSpaces ?? null,
+          area: newProduct.area ?? null, landArea: newProduct.landArea ?? null,
+          condominium: newProduct.condominium || '', iptu: newProduct.iptu || ''
+        }
+      };
+      let savedListing;
+      if (editingListing?.id) {
+        const { data, error } = await supabase.from('marketplace_listings')
+          .update(listingPayload).eq('id', editingListing.id).eq('user_id', authUser.id)
+          .select().single();
+        if (error) throw error;
+        savedListing = data;
+      } else {
+        const { data, error } = await supabase.from('marketplace_listings')
+          .insert({ ...listingPayload, user_id: authUser.id }).select().single();
+        if (error) throw error;
+        savedListing = data;
+      }
       newProduct.id = savedListing.id;
+      newProduct.userId = authUser.id;
     } catch (error) {
       console.error('Erro ao publicar anúncio:', error);
       Alert.alert(
-        'Não foi possível publicar',
-        error?.message || 'Verifique sua conexão e tente novamente.'
+        editingListing ? 'Não foi possível salvar as alterações' : 'Não foi possível publicar',
+        `Falha na etapa: ${publishStage}.\n\n${error?.message || 'Verifique sua conexão e tente novamente.'}`
       );
       return;
+    } finally {
+      setSavingListing(false);
     }
 
-    setProducts(old => [newProduct, ...old]);
+    const wasEditing = Boolean(editingListing);
+    setEditingListing(null);
+    setProducts(old => wasEditing
+      ? old.map(item => String(item.id) === String(newProduct.id) ? newProduct : item)
+      : [newProduct, ...old]);
 
     setNewTitle('');
     setNewDescription('');
@@ -1311,8 +1547,8 @@ async function handleLogoPress() {
     }
 
     Alert.alert(
-      'Anúncio criado!',
-      'Seu anúncio foi adicionado ao Marketplace neste aparelho. O endereço completo fica nos dados internos, mas somente bairro, cidade e estado são exibidos publicamente.',
+      wasEditing ? 'Anúncio atualizado!' : 'Anúncio criado!',
+      wasEditing ? 'Suas alterações foram salvas no Marketplace.' : 'Seu anúncio foi salvo no Marketplace. O endereço completo fica nos dados internos, mas somente bairro, cidade e estado são exibidos publicamente.',
       [
         { text: 'Ver anúncio', onPress: () => openProduct(newProduct) },
         {
@@ -1326,39 +1562,73 @@ async function handleLogoPress() {
     );
   }
 
-  function openAdCheckout() {
-    if (!adTitle.trim() || !adAdvertiser.trim()) {
-      Alert.alert('Preencha os dados', 'Informe o título e o anunciante.');
+  function startPromoteListing(product) {
+    if (!product?.id || !authUser?.id || String(product.userId) !== String(authUser.id)) {
+      if (Platform.OS === 'web') globalThis.alert?.('Não foi possível identificar seu anúncio. Atualize a página.');
+      else Alert.alert('Anúncio não encontrado', 'Atualize a página e tente novamente.');
       return;
     }
-
-    if (!selectedMedia) {
-      Alert.alert('Escolha uma mídia', `Selecione uma ${adFormat.toLowerCase()}.`);
-      return;
-    }
-
-    const plan = plans.find(p => p.name === adPlan);
-    if (!plan) return;
-
-    setSelectedBillingItem({
-      id: 'ad-' + Date.now(),
-      type: 'Campanha MUVORA ADS',
-      name: `Plano ${plan.name}`,
-      description: `${plan.days} dias de divulgação`,
-      price: plan.price,
-      advertiser: adAdvertiser.trim(),
-      title: adTitle.trim(),
-      format: adFormat,
-      media: selectedMedia,
-      duration: plan.days,
-      plan: plan.name
-    });
-
-    setPaymentMethod('Pix');
-    setPage('checkout');
+    setPromotionListing(product);
+    setPage('promoteListing');
   }
 
-  function registerDemoOrder() {
+  async function openListingPromotionCheckout(product, plan) {
+    if (!product?.id || !authUser?.id || String(product.userId) !== String(authUser.id)) {
+      if (Platform.OS === 'web') globalThis.alert?.('Não foi possível identificar seu anúncio. Atualize a página.');
+      else Alert.alert('Anúncio não encontrado', 'Atualize a página e tente novamente.');
+      return;
+    }
+
+    const listingId = String(product.id);
+    const startsAt = new Date();
+    const endsAt = new Date(startsAt.getTime() + plan.days * 24 * 60 * 60 * 1000);
+
+    // Ativa primeiro no estado local: o teste não depende do banco nem de pagamento.
+    setPremiumListingIds(old => Array.from(new Set([...old, listingId])));
+    setProducts(old => old.map(item => String(item.id) === listingId
+      ? { ...item, promotionPlan: plan.name, promotionEndsAt: endsAt.toISOString(), isPremium: true }
+      : item
+    ));
+    setPromotionListing(null);
+    setPage('myAds');
+
+    // Tenta persistir a promoção demonstrativa. Se a tabela ainda não estiver pronta,
+    // o destaque continua funcionando nesta sessão sem bloquear o usuário.
+    try {
+      const amount = Number(String(plan.price).replace('R$', '').replace(/\\./g, '').replace(',', '.').trim());
+      const { error } = await supabase.from('marketplace_promotions').insert({
+        listing_id: product.id,
+        owner_id: authUser.id,
+        plan_name: plan.name,
+        amount,
+        payment_status: 'pending',
+        status: 'active',
+        is_demo: true,
+        starts_at: startsAt.toISOString(),
+        ends_at: endsAt.toISOString()
+      });
+      if (error) throw error;
+    } catch (error) {
+      console.warn('[MUVORA] Promoção mantida apenas nesta sessão de teste:', error?.message);
+    }
+
+    setTimeout(() => {
+      if (Date.now() >= endsAt.getTime()) {
+        setPremiumListingIds(old => old.filter(id => String(id) !== listingId));
+        setProducts(old => old.map(item => String(item.id) === listingId
+          ? { ...item, isPremium: false }
+          : item
+        ));
+      }
+    }, plan.days * 24 * 60 * 60 * 1000);
+
+    const message = 'Impulsionamento de TESTE ativado! Seu anúncio ficará em destaque por ' +
+      plan.days + ' dias. Nenhuma cobrança foi realizada.';
+    if (Platform.OS === 'web') globalThis.alert?.(message);
+    else Alert.alert('Destaque ativado!', message);
+  }
+
+  async function registerDemoOrder() {
     if (!selectedBillingItem) {
       Alert.alert('Pedido não encontrado', 'Selecione um plano novamente.');
       return;
@@ -1379,6 +1649,23 @@ async function handleLogoPress() {
 
     setPurchases(old => [order, ...old]);
     setPaymentStatus('Não pago — aguardando integração');
+
+    if (selectedBillingItem.type === 'Impulsionamento de anúncio') {
+      try {
+        const { error } = await supabase.from('marketplace_promotions').insert({ listing_id: selectedBillingItem.listingId, owner_id: authUser.id, plan_name: selectedBillingItem.plan, amount: selectedBillingItem.amount, payment_status: 'pending', status: 'pending' });
+        if (error) throw error;
+        if (Platform.OS === 'web') globalThis.alert?.('Pedido de impulsionamento registrado. O anúncio só será destacado após a integração e confirmação do pagamento.');
+        else Alert.alert('Pedido registrado', 'O anúncio só será destacado após a confirmação real do pagamento.');
+        setSelectedBillingItem(null); setPromotionListing(null); setPage('myAds');
+        return;
+      } catch (error) {
+        console.error('Erro ao registrar impulsionamento:', error);
+        const message = error?.message || 'Tente novamente.';
+        if (Platform.OS === 'web') globalThis.alert?.('Não foi possível registrar o pedido: ' + message);
+        else Alert.alert('Erro no pedido', message);
+        return;
+      }
+    }
 
     if (selectedBillingItem.type === 'Campanha MUVORA ADS') {
       const newAd = {
@@ -1452,6 +1739,7 @@ async function handleLogoPress() {
         <Pressable onPress={() => {
           if (page === 'checkout') setPage('ads');
           else if (page === 'paymentHistory') setPage('profile');
+          else if (page === 'editProfile') { setPage('home'); setActiveTab('Perfil'); }
           else goHome();
         }}>
           <Text style={styles.back}>← Voltar</Text>
@@ -1564,6 +1852,9 @@ async function handleLogoPress() {
         )}
 
         <View style={{ flex: 1 }}>
+          {premiumListingIds.includes(String(product.id)) && (
+            <Text style={styles.premiumTag}>✦ ANÚNCIO PREMIUM</Text>
+          )}
           <Text style={styles.productTitle}>{product.title}</Text>
           <Text style={styles.productDescription}>
             {isProperty
@@ -1641,8 +1932,42 @@ async function handleLogoPress() {
         <Text style={styles.subtitle}>Escolha uma área para começar</Text>
         {visibleGroups.map(groupButton)}
 
-        <Text style={styles.sectionTitle}>Destaques do Marketplace</Text>
-        {products.slice(0, 5).map(productCard)}
+        <View style={styles.adsHeading}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.sectionTitle}>Destaques do Marketplace</Text>
+            <Text style={styles.subtitle}>Anúncios com promoção ativa</Text>
+          </View>
+          <Pressable onPress={() => setPage('premiumListings')}>
+            <Text style={styles.seeAll}>Ver todos →</Text>
+          </Pressable>
+        </View>
+        {products.filter(product => premiumListingIds.includes(String(product.id))).slice(0, 5).length > 0
+          ? products.filter(product => premiumListingIds.includes(String(product.id))).slice(0, 5).map(productCard)
+          : <View style={styles.emptyCategory}>
+              <Text style={styles.emptyCategoryIcon}>✦</Text>
+              <Text style={styles.emptyCategoryTitle}>Em breve, novidades Premium</Text>
+              <Text style={styles.emptyCategoryText}>Aqui aparecem anúncios com promoção ativa, inclusive destaques demonstrativos de teste.</Text>
+            </View>
+        }
+      </>
+    );
+  }
+
+  function renderPremiumListings() {
+    const premiumProducts = products.filter(product =>
+      premiumListingIds.includes(String(product.id))
+    );
+    return (
+      <>
+        {header('Anúncios Premium', 'Ofertas em destaque no Marketplace')}
+        {premiumProducts.length > 0
+          ? premiumProducts.map(productCard)
+          : <View style={styles.emptyCategory}>
+              <Text style={styles.emptyCategoryIcon}>✦</Text>
+              <Text style={styles.emptyCategoryTitle}>Nenhum anúncio Premium ativo ainda</Text>
+              <Text style={styles.emptyCategoryText}>Quando um vendedor ativar uma promoção, o anúncio aparecerá aqui. Os destaques de teste não geram cobrança.</Text>
+            </View>
+        }
       </>
     );
   }
@@ -2001,16 +2326,30 @@ async function handleLogoPress() {
 
         <View style={styles.detailBox}>
           {images.length > 0 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              {images.map((img, index) => (
-                <Image
-                  key={index}
-                  source={{ uri: img.uri }}
-                  style={styles.productDetailImage}
-                  resizeMode="cover"
-                />
-              ))}
-            </ScrollView>
+            <View style={styles.productGallery}>
+              <ScrollView
+                horizontal
+                nestedScrollEnabled
+                directionalLockEnabled
+                scrollEnabled
+                showsHorizontalScrollIndicator
+                style={styles.productGalleryScroll}
+                contentContainerStyle={styles.productGalleryContent}
+                decelerationRate="fast"
+              >
+                {images.map((img, index) => (
+                  <Image
+                    key={index}
+                    source={{ uri: typeof img === 'string' ? img : img.uri }}
+                    style={styles.productDetailImage}
+                    resizeMode="contain"
+                  />
+                ))}
+              </ScrollView>
+              {images.length > 1 ? (
+                <Text style={styles.galleryHint}>← Deslize para os lados para ver todas as fotos →</Text>
+              ) : null}
+            </View>
           ) : (
             <Text style={styles.detailIcon}>{selectedProduct.icon}</Text>
           )}
@@ -2177,7 +2516,15 @@ async function handleLogoPress() {
         </Pressable>
 
         {productImages.length > 0 && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <ScrollView
+            horizontal
+            nestedScrollEnabled
+            directionalLockEnabled
+            scrollEnabled
+            showsHorizontalScrollIndicator
+            style={styles.editPhotoScroll}
+            contentContainerStyle={styles.editPhotoScrollContent}
+          >
             {productImages.map((img, index) => (
               <View style={styles.productImagePreview} key={index}>
                 <Image source={{ uri: img.uri }} style={styles.productPreviewImage} />
@@ -2427,6 +2774,9 @@ async function handleLogoPress() {
         <Text style={styles.subtitle}>
           Use o GPS para preencher o endereço automaticamente ou digite os dados manualmente.
         </Text>
+        <Text style={styles.subtitle}>
+          No navegador, as coordenadas são consultadas no Photon/OpenStreetMap para localizar o endereço.
+        </Text>
 
         <Pressable
           style={styles.secondaryButton}
@@ -2498,22 +2848,18 @@ async function handleLogoPress() {
 
         <View style={styles.notice}>
           <Text style={styles.noticeText}>
-            * Cidade e estado são obrigatórios para publicar. Rua, número,
-            CEP e bairro são opcionais. O endereço completo fica nos dados
-            internos do anúncio. Para proteger a privacidade, somente bairro,
-            cidade e estado serão exibidos publicamente.
-            {'\n\n'}
-            Nesta versão, o anúncio fica disponível localmente no aplicativo.
-            A gravação permanente e o armazenamento das fotos serão conectados
-            ao Supabase posteriormente.
+            * Cidade e estado são obrigatórios. Rua, número, CEP e bairro são opcionais.
+            O endereço completo fica nos dados internos; somente bairro, cidade e estado
+            são exibidos publicamente. {editingListing ? 'Você está alterando um anúncio já publicado.' : 'As informações e fotos serão salvas no Marketplace.'}
           </Text>
         </View>
 
-        <Pressable style={styles.primaryButton} onPress={publishDemo}>
+        <Pressable style={styles.primaryButton} onPress={publishDemo} disabled={savingListing}>
           <Text style={styles.primaryButtonText}>
-            {isProperty ? 'Publicar imóvel' : 'Publicar anúncio'}
+            {savingListing ? 'Salvando...' : editingListing ? 'Salvar alterações' : isProperty ? 'Publicar imóvel' : 'Publicar anúncio'}
           </Text>
         </Pressable>
+        {editingListing ? <Pressable style={styles.secondaryButton} onPress={cancelEditListing}><Text style={styles.secondaryButtonText}>Cancelar edição</Text></Pressable> : null}
       </>
     );
   }
@@ -3342,9 +3688,32 @@ async function handleLogoPress() {
   }
 
   function renderMyAds() {
+    const myMarketplaceListings = products.filter(product => product.userId && authUser?.id && String(product.userId) === String(authUser.id));
     return (
       <>
-        {header('Minhas campanhas', 'Acompanhe suas divulgações')}
+        {header('Meus anúncios', 'Gerencie o que você colocou à venda')}
+        <Text style={styles.sectionTitle}>Anúncios do Marketplace</Text>
+        {myMarketplaceListings.length === 0 ? <Text style={styles.empty}>Você ainda não publicou anúncios nesta conta.</Text> : myMarketplaceListings.map(product => (
+          <View style={styles.myAdCard} key={String(product.id)}>
+            <View style={styles.myAdTop}>
+              {product.images?.[0]?.uri ? <Image source={{ uri: product.images[0].uri }} style={styles.productCardImage} /> : <Text style={styles.adIconSmall}>{product.icon || '📦'}</Text>}
+              <View style={{ flex: 1 }}>
+                <Text style={styles.groupName}>{product.title}</Text>
+                <Text style={styles.groupDescription}>{product.category} · {product.subcategory || 'Anúncio'}</Text>
+                <Text style={styles.productPrice}>{typeof product.price === 'number' ? `R$ ${product.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : product.price}</Text>
+              </View>
+            </View>
+            <Text style={styles.groupDescription}>{getPublicLocation(product)}</Text>
+            <View style={styles.adminActions}>
+              <Pressable style={styles.adminApprove} onPress={() => openProduct(product)}><Text style={styles.adminActionText}>VER ANÚNCIO</Text></Pressable>
+              <Pressable style={styles.adminSuspend} onPress={() => startEditListing(product)}><Text style={styles.adminActionText}>✎ EDITAR</Text></Pressable>
+              <Pressable style={styles.adminReject} onPress={() => deleteMarketplaceListing(product)}><Text style={styles.adminActionText}>EXCLUIR</Text></Pressable>
+              <Pressable style={styles.promoteAdButton} onPress={() => startPromoteListing(product)}><Text style={styles.adminActionText}>✦ IMPULSIONAR</Text></Pressable>
+            </View>
+          </View>
+        ))}
+        <View style={{ height: 12 }} />
+        <Text style={styles.sectionTitle}>Minhas campanhas ADS</Text>
 
         <Pressable style={styles.primaryButton} onPress={() => setPage('createAd')}>
           <Text style={styles.primaryButtonText}>＋ Nova campanha</Text>
@@ -3385,6 +3754,42 @@ async function handleLogoPress() {
             Ainda não representam campanhas aprovadas ou pagas.
           </Text>
         </View>
+      </>
+    );
+  }
+
+  function renderListingPromotion() {
+    if (!promotionListing) {
+      return <>{header('Impulsionar anúncio', 'Escolha um plano para destacar sua oferta')}<Text style={styles.empty}>Selecione um anúncio em Meus anúncios.</Text></>;
+    }
+    return (
+      <>
+        {header('Impulsionar anúncio', 'Dê mais visibilidade à sua oferta')}
+        <View style={styles.myAdCard}>
+          <Text style={styles.groupName}>{promotionListing.title}</Text>
+          <Text style={styles.groupDescription}>Escolha por quanto tempo deseja destacar este anúncio.</Text>
+        </View>
+        {plans.map(plan => (
+          <View style={styles.planCard} key={plan.name}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.planName}>{plan.name}</Text>
+              <Text style={styles.planDescription}>{plan.description}</Text>
+              <Text style={styles.planDays}>{plan.days} dias de destaque no Marketplace</Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={styles.planPrice}>{plan.price}</Text>
+              <Pressable style={styles.promoteAdButton} onPress={() => openListingPromotionCheckout(promotionListing, plan)}>
+                <Text style={styles.adminActionText}>ESCOLHER</Text>
+              </Pressable>
+            </View>
+          </View>
+        ))}
+        <View style={styles.notice}>
+          <Text style={styles.noticeText}>MODO DE TESTE: ao escolher um plano, o anúncio recebe destaque imediatamente. Nenhuma cobrança será realizada. A integração com o Mercado Pago será feita posteriormente.</Text>
+        </View>
+        <Pressable style={styles.secondaryButton} onPress={() => setPage('myAds')}>
+          <Text style={styles.secondaryButtonText}>Voltar aos meus anúncios</Text>
+        </Pressable>
       </>
     );
   }
@@ -3473,7 +3878,7 @@ async function handleLogoPress() {
           )}
 
           <View style={styles.checkoutDivider} />
-          <Text style={styles.checkoutTotalLabel}>Valor demonstrativo</Text>
+          <Text style={styles.checkoutTotalLabel}>{selectedBillingItem.type === 'Impulsionamento de anúncio' ? 'Valor do impulsionamento' : 'Valor demonstrativo'}</Text>
           <Text style={styles.checkoutTotal}>{selectedBillingItem.price}</Text>
         </View>
 
@@ -3509,14 +3914,12 @@ async function handleLogoPress() {
         <View style={styles.paymentWarning}>
           <Text style={styles.paymentWarningTitle}>⚠️ Pagamento ainda não conectado</Text>
           <Text style={styles.noticeText}>
-            Esta tela é apenas uma demonstração da experiência de compra.
-            Não será gerado código Pix, não serão solicitados dados de cartão
-            e nenhuma cobrança será enviada ao Mercado Pago.
+            Esta tela ainda é demonstrativa. Não será gerado código Pix, não serão solicitados dados de cartão e nenhuma cobrança será enviada ao Mercado Pago. O pedido ficará pendente; o anúncio só aparecerá nos destaques após a integração do pagamento e sua confirmação.
           </Text>
         </View>
 
         <Pressable style={styles.primaryButton} onPress={registerDemoOrder}>
-          <Text style={styles.primaryButtonText}>Registrar pedido demonstrativo</Text>
+          <Text style={styles.primaryButtonText}>{selectedBillingItem.type === 'Impulsionamento de anúncio' ? 'Registrar pedido de impulsionamento' : 'Registrar pedido demonstrativo'}</Text>
         </Pressable>
 
         <Pressable
@@ -3524,7 +3927,7 @@ async function handleLogoPress() {
           onPress={() => setPage(
             selectedBillingItem.type === 'Assinatura MUVORA'
               ? 'subscriptions'
-              : 'createAd'
+              : selectedBillingItem.type === 'Impulsionamento de anúncio' ? 'myAds' : 'createAd'
           )}
         >
           <Text style={styles.secondaryButtonText}>Voltar e alterar o pedido</Text>
@@ -3747,21 +4150,135 @@ async function handleLogoPress() {
     );
   }
 
+  async function pickProfilePhoto() {
+    if (!authUser?.id) {
+      Alert.alert('Entre na sua conta', 'Faça login para adicionar uma foto de perfil.');
+      return;
+    }
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Permissão necessária', 'Permita o acesso à galeria para escolher sua foto.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1],
+        quality: 0.85, base64: true
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const photo = result.assets[0];
+      if (!photo.base64) throw new Error('Não foi possível ler a foto. Escolha outra imagem.');
+      setProfilePhotoUploading(true);
+      const mimeType = String(photo.mimeType || 'image/jpeg').toLowerCase();
+      const extension = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg';
+      const imageBytes = base64ToUint8Array(photo.base64);
+      const filePath = `${authUser.id}/avatar-${Date.now()}.${extension}`;
+      const { error: uploadError } = await supabase.storage
+        .from('muvora-profile-photos')
+        .upload(filePath, imageBytes.buffer, { contentType: mimeType, upsert: true });
+      if (uploadError) throw uploadError;
+      const { data: publicData } = supabase.storage
+        .from('muvora-profile-photos').getPublicUrl(filePath);
+      const avatarUrl = `${publicData.publicUrl}?v=${Date.now()}`;
+      const { error: saveError } = await supabase.from('profiles').upsert({
+        id: authUser.id, full_name: profileData.full_name || '',
+        phone: profileData.phone || '', avatar_url: avatarUrl
+      }, { onConflict: 'id' });
+      if (saveError) throw saveError;
+      setProfileData(old => ({ ...old, avatar_url: avatarUrl }));
+      Alert.alert('Foto atualizada', 'Sua foto de perfil foi salva.');
+    } catch (error) {
+      Alert.alert('Não foi possível atualizar a foto', error?.message || 'Tente novamente.');
+    } finally {
+      setProfilePhotoUploading(false);
+    }
+  }
+
+  async function saveProfile() {
+    if (!authUser?.id) return;
+    if (!profileData.full_name.trim()) {
+      Alert.alert('Nome obrigatório', 'Informe seu nome para salvar o perfil.');
+      return;
+    }
+    try {
+      setProfileSaving(true);
+      const updates = {
+        id: authUser.id,
+        full_name: profileData.full_name.trim(),
+        phone: profileData.phone.trim(),
+        avatar_url: profileData.avatar_url || ''
+      };
+      const { error } = await supabase.from('profiles')
+        .upsert(updates, { onConflict: 'id' });
+      if (error) throw error;
+      const { error: authError } = await supabase.auth.updateUser({
+        data: { full_name: updates.full_name }
+      });
+      if (authError) console.log('Nome salvo no perfil; metadados não atualizados:', authError.message);
+      Alert.alert('Perfil atualizado', 'Seus dados foram salvos com sucesso.');
+      setPage('home');
+      setActiveTab('Perfil');
+    } catch (error) {
+      Alert.alert('Erro ao salvar', error?.message || 'Não foi possível salvar seus dados.');
+    } finally {
+      setProfileSaving(false);
+    }
+  }
+
+  function renderEditProfile() {
+    return (
+      <>
+        {header('Meus dados', 'Gerencie suas informações pessoais')}
+        <View style={styles.profileBox}>
+          <Pressable onPress={pickProfilePhoto} disabled={profilePhotoUploading} style={styles.avatarPicker}>
+            {profileData.avatar_url
+              ? <Image source={{ uri: profileData.avatar_url }} style={styles.avatarImage} />
+              : <Text style={styles.profileAvatar}>👤</Text>}
+            <Text style={styles.avatarPickerText}>{profilePhotoUploading ? 'Enviando foto...' : '📷 Alterar foto'}</Text>
+          </Pressable>
+          <Text style={styles.groupName}>{profileData.full_name || 'Seu perfil MUVORA'}</Text>
+          <Text style={styles.subtitle}>{authUser?.email || ''}</Text>
+        </View>
+        <Text style={styles.fieldLabel}>Nome completo</Text>
+        <TextInput style={styles.input} value={profileData.full_name}
+          onChangeText={value => setProfileData(old => ({ ...old, full_name: value }))}
+          placeholder="Seu nome completo" placeholderTextColor={C.muted} />
+        <Text style={styles.fieldLabel}>Telefone / WhatsApp</Text>
+        <TextInput style={styles.input} value={profileData.phone}
+          onChangeText={value => setProfileData(old => ({ ...old, phone: value }))}
+          placeholder="(00) 00000-0000" placeholderTextColor={C.muted}
+          keyboardType="phone-pad" />
+        <Text style={styles.fieldLabel}>E-mail da conta</Text>
+        <TextInput style={[styles.input, { opacity: 0.7 }]} value={authUser?.email || ''}
+          editable={false} placeholderTextColor={C.muted} />
+        <Pressable style={styles.primaryButton} onPress={saveProfile} disabled={profileSaving}>
+          <Text style={styles.primaryButtonText}>{profileSaving ? 'Salvando...' : 'Salvar alterações'}</Text>
+        </Pressable>
+      </>
+    );
+  }
+
   function renderProfile() {
     return (
       <>
         {header('Minha conta', 'Seu espaço na MUVORA')}
 
         <View style={styles.profileBox}>
-          <Text style={styles.profileAvatar}>👤</Text>
-          <Text style={styles.groupName}>Bem-vindo à MUVORA</Text>
-          <Text style={styles.subtitle}>
-            Seu perfil será conectado à autenticação do Supabase.
-          </Text>
+          <Pressable onPress={pickProfilePhoto} disabled={profilePhotoUploading} style={styles.avatarPicker}>
+            {profileData.avatar_url
+              ? <Image source={{ uri: profileData.avatar_url }} style={styles.avatarImage} />
+              : <Text style={styles.profileAvatar}>👤</Text>}
+            <Text style={styles.avatarPickerText}>{profilePhotoUploading ? 'Enviando foto...' : '📷 Adicionar foto'}</Text>
+          </Pressable>
+          <Text style={styles.groupName}>{profileData.full_name || authUser?.user_metadata?.full_name || 'Bem-vindo à MUVORA'}</Text>
+          <Text style={styles.subtitle}>{authUser?.email || 'Conta MUVORA'}</Text>
+          <Pressable onPress={() => setPage('editProfile')} style={styles.secondaryButton}>
+            <Text style={styles.secondaryButtonText}>Editar meu perfil</Text>
+          </Pressable>
         </View>
 
         {[
-          { name: 'Meus dados', page: null },
+          { name: 'Meus dados', page: 'editProfile' },
           { name: 'Meus anúncios', page: 'myAds' },
           { name: 'Minhas compras', page: 'paymentHistory' },
           { name: 'MUVORA Pay', page: 'paymentHistory' },
@@ -3769,7 +4286,7 @@ async function handleLogoPress() {
           { name: 'Minhas campanhas ADS', page: 'myAds' },
           { name: 'Mensagens', page: null },
           { name: 'Endereços', page: null },
-          { name: 'Configurações', page: null },
+          { name: 'Configurações', page: 'editProfile' },
           { name: 'Ajuda e suporte', page: null }
         ].map(item => (
           <Pressable
@@ -3818,9 +4335,12 @@ async function handleLogoPress() {
     if (page === 'ads') return renderAds();
     if (page === 'createAd') return renderCreateAd();
     if (page === 'myAds') return renderMyAds();
+    if (page === 'promoteListing') return renderListingPromotion();
     if (page === 'subscriptions') return renderSubscriptions();
     if (page === 'checkout') return renderCheckout();
     if (page === 'paymentHistory') return renderPaymentHistory();
+    if (page === 'editProfile') return renderEditProfile();
+    if (page === 'premiumListings') return renderPremiumListings();
         if (page === 'travelPublish') return renderTravelPublish();
     if (page === 'travelDetail') return renderTravelDetail();
     if (page === 'myTravelOffers') return renderMyTravelOffers();
@@ -4093,6 +4613,7 @@ const styles = StyleSheet.create({
     width: 75, height: 75,
     borderRadius: 12, backgroundColor: '#263A45'
   },
+  premiumTag: { color: C.gold, fontSize: 9, fontWeight: '900', letterSpacing: 0.6, marginBottom: 4 },
   productTitle: { color: C.white, fontSize: 14, fontWeight: '800' },
   productDescription: { color: C.muted, fontSize: 11, marginTop: 4 },
   productPrice: {
@@ -4202,10 +4723,26 @@ const styles = StyleSheet.create({
     padding: 22, alignItems: 'center', marginBottom: 15
   },
   detailIcon: { fontSize: 75, marginBottom: 15 },
-  productDetailImage: {
-    width: 240, height: 210,
-    borderRadius: 13, marginRight: 10, marginBottom: 15
+  productGallery: {
+    width: '100%', alignSelf: 'stretch', marginBottom: 12
   },
+  productGalleryScroll: {
+    width: '100%', height: 178, flexGrow: 0
+  },
+  productGalleryContent: {
+    alignItems: 'center', paddingHorizontal: 2
+  },
+  productDetailImage: {
+    width: 220, height: 165,
+    borderRadius: 12, marginRight: 10,
+    backgroundColor: '#101820'
+  },
+  galleryHint: {
+    color: C.muted, fontSize: 10,
+    textAlign: 'center', marginTop: 7
+  },
+  editPhotoScroll: { flexGrow: 0, width: '100%' },
+  editPhotoScrollContent: { paddingRight: 8 },
   infoBox: {
     backgroundColor: C.card, borderWidth: 1,
     borderColor: C.border, borderRadius: 14,
@@ -4268,6 +4805,9 @@ const styles = StyleSheet.create({
     backgroundColor: C.card, borderRadius: 18, marginBottom: 18
   },
   profileAvatar: { fontSize: 45, marginBottom: 12 },
+  avatarPicker: { alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
+  avatarImage: { width: 104, height: 104, borderRadius: 52, borderWidth: 3, borderColor: C.green },
+  avatarPickerText: { color: C.green, fontSize: 13, fontWeight: 'bold', marginTop: 9 },
 
   bottomNav: {
     backgroundColor: '#17232C', borderTopWidth: 1,
@@ -4445,6 +4985,7 @@ const styles = StyleSheet.create({
   },
   adminApprove: { backgroundColor: '#176B50', padding: 10, borderRadius: 9 },
   adminReject: { backgroundColor: '#8B3038', padding: 10, borderRadius: 9 },
+  promoteAdButton: { backgroundColor: '#B88A32', padding: 10, borderRadius: 9 },
   adminSuspend: { backgroundColor: '#67532B', padding: 10, borderRadius: 9 },
   adminActionText: { color: C.white, fontSize: 10, fontWeight: '900' },
 
