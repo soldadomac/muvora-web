@@ -346,6 +346,10 @@ const [authMode, setAuthMode] = useState('login');
 const [authEmail, setAuthEmail] = useState('');
 const [authPassword, setAuthPassword] = useState('');
 const [authName, setAuthName] = useState('');
+const [profileData, setProfileData] = useState({ full_name: '', phone: '', avatar_url: '' });
+const [profileLoading, setProfileLoading] = useState(false);
+const [profileSaving, setProfileSaving] = useState(false);
+const [profilePhotoUploading, setProfilePhotoUploading] = useState(false);
 const [authNewPassword, setAuthNewPassword] = useState('');
 const [authConfirmPassword, setAuthConfirmPassword] = useState('');
 // VERIFICAR SESSÃO E MONITORAR LOGIN
@@ -384,6 +388,51 @@ useEffect(() => {
     subscription.unsubscribe();
   };
 }, []);
+
+// CARREGAR E GARANTIR O PERFIL DO USUÁRIO
+useEffect(() => {
+  if (!authUser?.id) {
+    setProfileData({ full_name: '', phone: '', avatar_url: '' });
+    return;
+  }
+  let active = true;
+  async function loadProfile() {
+    setProfileLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('profiles').select('id, full_name, phone, avatar_url, account_type')
+        .eq('id', authUser.id).maybeSingle();
+      if (error) throw error;
+      let profile = data;
+      if (!profile) {
+        const initialProfile = {
+          id: authUser.id,
+          full_name: authUser.user_metadata?.full_name || authUser.email?.split('@')[0] || '',
+          phone: '', avatar_url: ''
+        };
+        const { data: created, error: createError } = await supabase
+          .from('profiles').upsert(initialProfile, { onConflict: 'id' })
+          .select('id, full_name, phone, avatar_url, account_type').single();
+        if (createError) throw createError;
+        profile = created;
+      }
+      if (active) setProfileData({
+        full_name: profile.full_name || '',
+        phone: profile.phone || '',
+        avatar_url: profile.avatar_url || ''
+      });
+    } catch (error) {
+      console.log('Erro ao carregar perfil:', error.message);
+      if (active) setProfileData({
+        full_name: authUser.user_metadata?.full_name || '', phone: '', avatar_url: ''
+      });
+    } finally {
+      if (active) setProfileLoading(false);
+    }
+  }
+  loadProfile();
+  return () => { active = false; };
+}, [authUser?.id]);
 // ENTRAR NA MUVORA
 async function handleLogin() {
   if (!authEmail.trim() || !authPassword) {
@@ -3815,21 +3864,135 @@ async function handleLogoPress() {
     );
   }
 
+  async function pickProfilePhoto() {
+    if (!authUser?.id) {
+      Alert.alert('Entre na sua conta', 'Faça login para adicionar uma foto de perfil.');
+      return;
+    }
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Permissão necessária', 'Permita o acesso à galeria para escolher sua foto.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1],
+        quality: 0.85, base64: true
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const photo = result.assets[0];
+      if (!photo.base64) throw new Error('Não foi possível ler a foto. Escolha outra imagem.');
+      setProfilePhotoUploading(true);
+      const mimeType = String(photo.mimeType || 'image/jpeg').toLowerCase();
+      const extension = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg';
+      const imageBytes = base64ToUint8Array(photo.base64);
+      const filePath = `${authUser.id}/avatar-${Date.now()}.${extension}`;
+      const { error: uploadError } = await supabase.storage
+        .from('muvora-profile-photos')
+        .upload(filePath, imageBytes.buffer, { contentType: mimeType, upsert: true });
+      if (uploadError) throw uploadError;
+      const { data: publicData } = supabase.storage
+        .from('muvora-profile-photos').getPublicUrl(filePath);
+      const avatarUrl = `${publicData.publicUrl}?v=${Date.now()}`;
+      const { error: saveError } = await supabase.from('profiles').upsert({
+        id: authUser.id, full_name: profileData.full_name || '',
+        phone: profileData.phone || '', avatar_url: avatarUrl
+      }, { onConflict: 'id' });
+      if (saveError) throw saveError;
+      setProfileData(old => ({ ...old, avatar_url: avatarUrl }));
+      Alert.alert('Foto atualizada', 'Sua foto de perfil foi salva.');
+    } catch (error) {
+      Alert.alert('Não foi possível atualizar a foto', error?.message || 'Tente novamente.');
+    } finally {
+      setProfilePhotoUploading(false);
+    }
+  }
+
+  async function saveProfile() {
+    if (!authUser?.id) return;
+    if (!profileData.full_name.trim()) {
+      Alert.alert('Nome obrigatório', 'Informe seu nome para salvar o perfil.');
+      return;
+    }
+    try {
+      setProfileSaving(true);
+      const updates = {
+        id: authUser.id,
+        full_name: profileData.full_name.trim(),
+        phone: profileData.phone.trim(),
+        avatar_url: profileData.avatar_url || ''
+      };
+      const { error } = await supabase.from('profiles')
+        .upsert(updates, { onConflict: 'id' });
+      if (error) throw error;
+      const { error: authError } = await supabase.auth.updateUser({
+        data: { full_name: updates.full_name }
+      });
+      if (authError) console.log('Nome salvo no perfil; metadados não atualizados:', authError.message);
+      Alert.alert('Perfil atualizado', 'Seus dados foram salvos com sucesso.');
+      setPage('home');
+      setActiveTab('Perfil');
+    } catch (error) {
+      Alert.alert('Erro ao salvar', error?.message || 'Não foi possível salvar seus dados.');
+    } finally {
+      setProfileSaving(false);
+    }
+  }
+
+  function renderEditProfile() {
+    return (
+      <>
+        {header('Meus dados', 'Gerencie suas informações pessoais')}
+        <View style={styles.profileBox}>
+          <Pressable onPress={pickProfilePhoto} disabled={profilePhotoUploading} style={styles.avatarPicker}>
+            {profileData.avatar_url
+              ? <Image source={{ uri: profileData.avatar_url }} style={styles.avatarImage} />
+              : <Text style={styles.profileAvatar}>👤</Text>}
+            <Text style={styles.avatarPickerText}>{profilePhotoUploading ? 'Enviando foto...' : '📷 Alterar foto'}</Text>
+          </Pressable>
+          <Text style={styles.groupName}>{profileData.full_name || 'Seu perfil MUVORA'}</Text>
+          <Text style={styles.subtitle}>{authUser?.email || ''}</Text>
+        </View>
+        <Text style={styles.label}>Nome completo</Text>
+        <TextInput style={styles.input} value={profileData.full_name}
+          onChangeText={value => setProfileData(old => ({ ...old, full_name: value }))}
+          placeholder="Seu nome completo" placeholderTextColor={C.muted} />
+        <Text style={styles.label}>Telefone / WhatsApp</Text>
+        <TextInput style={styles.input} value={profileData.phone}
+          onChangeText={value => setProfileData(old => ({ ...old, phone: value }))}
+          placeholder="(00) 00000-0000" placeholderTextColor={C.muted}
+          keyboardType="phone-pad" />
+        <Text style={styles.label}>E-mail da conta</Text>
+        <TextInput style={[styles.input, { opacity: 0.7 }]} value={authUser?.email || ''}
+          editable={false} placeholderTextColor={C.muted} />
+        <Pressable style={styles.primaryButton} onPress={saveProfile} disabled={profileSaving}>
+          <Text style={styles.primaryButtonText}>{profileSaving ? 'Salvando...' : 'Salvar alterações'}</Text>
+        </Pressable>
+      </>
+    );
+  }
+
   function renderProfile() {
     return (
       <>
         {header('Minha conta', 'Seu espaço na MUVORA')}
 
         <View style={styles.profileBox}>
-          <Text style={styles.profileAvatar}>👤</Text>
-          <Text style={styles.groupName}>Bem-vindo à MUVORA</Text>
-          <Text style={styles.subtitle}>
-            Seu perfil será conectado à autenticação do Supabase.
-          </Text>
+          <Pressable onPress={pickProfilePhoto} disabled={profilePhotoUploading} style={styles.avatarPicker}>
+            {profileData.avatar_url
+              ? <Image source={{ uri: profileData.avatar_url }} style={styles.avatarImage} />
+              : <Text style={styles.profileAvatar}>👤</Text>}
+            <Text style={styles.avatarPickerText}>{profilePhotoUploading ? 'Enviando foto...' : '📷 Adicionar foto'}</Text>
+          </Pressable>
+          <Text style={styles.groupName}>{profileData.full_name || authUser?.user_metadata?.full_name || 'Bem-vindo à MUVORA'}</Text>
+          <Text style={styles.subtitle}>{authUser?.email || 'Conta MUVORA'}</Text>
+          <Pressable onPress={() => setPage('editProfile')} style={styles.secondaryButton}>
+            <Text style={styles.secondaryButtonText}>Editar meu perfil</Text>
+          </Pressable>
         </View>
 
         {[
-          { name: 'Meus dados', page: null },
+          { name: 'Meus dados', page: 'editProfile' },
           { name: 'Meus anúncios', page: 'myAds' },
           { name: 'Minhas compras', page: 'paymentHistory' },
           { name: 'MUVORA Pay', page: 'paymentHistory' },
@@ -3837,7 +4000,7 @@ async function handleLogoPress() {
           { name: 'Minhas campanhas ADS', page: 'myAds' },
           { name: 'Mensagens', page: null },
           { name: 'Endereços', page: null },
-          { name: 'Configurações', page: null },
+          { name: 'Configurações', page: 'editProfile' },
           { name: 'Ajuda e suporte', page: null }
         ].map(item => (
           <Pressable
@@ -3889,6 +4052,7 @@ async function handleLogoPress() {
     if (page === 'subscriptions') return renderSubscriptions();
     if (page === 'checkout') return renderCheckout();
     if (page === 'paymentHistory') return renderPaymentHistory();
+    if (page === 'editProfile') return renderEditProfile();
         if (page === 'travelPublish') return renderTravelPublish();
     if (page === 'travelDetail') return renderTravelDetail();
     if (page === 'myTravelOffers') return renderMyTravelOffers();
@@ -4336,6 +4500,9 @@ const styles = StyleSheet.create({
     backgroundColor: C.card, borderRadius: 18, marginBottom: 18
   },
   profileAvatar: { fontSize: 45, marginBottom: 12 },
+  avatarPicker: { alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
+  avatarImage: { width: 104, height: 104, borderRadius: 52, borderWidth: 3, borderColor: C.green },
+  avatarPickerText: { color: C.green, fontSize: 13, fontWeight: 'bold', marginTop: 9 },
 
   bottomNav: {
     backgroundColor: '#17232C', borderTopWidth: 1,
