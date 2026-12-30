@@ -85,7 +85,7 @@ function AdVideoPreview({ uri, style }) {
       player={player}
       style={style}
       nativeControls
-      contentFit="contain"
+      contentFit="cover"
     />
   );
 }
@@ -1025,7 +1025,7 @@ async function handleLogout() {
         mediaTypes: ['images'],
         allowsMultipleSelection: true,
         selectionLimit: 8,
-        quality: 0.85,
+        quality: 1,
         base64: true
       });
 
@@ -1163,7 +1163,7 @@ async function handleLogout() {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: adFormat === 'Vídeo' ? ['videos'] : ['images'],
         allowsEditing: false,
-        quality: 0.85
+        quality: 1
       });
 
       if (result.canceled || !result.assets?.length) return;
@@ -2342,7 +2342,7 @@ async function handleLogoPress() {
                     key={index}
                     source={{ uri: typeof img === 'string' ? img : img.uri }}
                     style={styles.productDetailImage}
-                    resizeMode="contain"
+                    resizeMode="cover"
                   />
                 ))}
               </ScrollView>
@@ -3632,7 +3632,7 @@ async function handleLogoPress() {
               <Image
                 source={{ uri: selectedMedia.uri }}
                 style={styles.mediaPreview}
-                resizeMode="contain"
+                resizeMode="cover"
               />
             )}
 
