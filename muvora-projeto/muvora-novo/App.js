@@ -2259,16 +2259,30 @@ async function handleLogoPress() {
 
         <View style={styles.detailBox}>
           {images.length > 0 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              {images.map((img, index) => (
-                <Image
-                  key={index}
-                  source={{ uri: img.uri }}
-                  style={styles.productDetailImage}
-                  resizeMode="cover"
-                />
-              ))}
-            </ScrollView>
+            <View style={styles.productGallery}>
+              <ScrollView
+                horizontal
+                nestedScrollEnabled
+                directionalLockEnabled
+                scrollEnabled
+                showsHorizontalScrollIndicator
+                style={styles.productGalleryScroll}
+                contentContainerStyle={styles.productGalleryContent}
+                decelerationRate="fast"
+              >
+                {images.map((img, index) => (
+                  <Image
+                    key={index}
+                    source={{ uri: typeof img === 'string' ? img : img.uri }}
+                    style={styles.productDetailImage}
+                    resizeMode="contain"
+                  />
+                ))}
+              </ScrollView>
+              {images.length > 1 ? (
+                <Text style={styles.galleryHint}>← Deslize para os lados para ver todas as fotos →</Text>
+              ) : null}
+            </View>
           ) : (
             <Text style={styles.detailIcon}>{selectedProduct.icon}</Text>
           )}
@@ -2435,7 +2449,15 @@ async function handleLogoPress() {
         </Pressable>
 
         {productImages.length > 0 && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <ScrollView
+            horizontal
+            nestedScrollEnabled
+            directionalLockEnabled
+            scrollEnabled
+            showsHorizontalScrollIndicator
+            style={styles.editPhotoScroll}
+            contentContainerStyle={styles.editPhotoScrollContent}
+          >
             {productImages.map((img, index) => (
               <View style={styles.productImagePreview} key={index}>
                 <Image source={{ uri: img.uri }} style={styles.productPreviewImage} />
@@ -4598,10 +4620,26 @@ const styles = StyleSheet.create({
     padding: 22, alignItems: 'center', marginBottom: 15
   },
   detailIcon: { fontSize: 75, marginBottom: 15 },
-  productDetailImage: {
-    width: 240, height: 210,
-    borderRadius: 13, marginRight: 10, marginBottom: 15
+  productGallery: {
+    width: '100%', alignSelf: 'stretch', marginBottom: 12
   },
+  productGalleryScroll: {
+    width: '100%', height: 178, flexGrow: 0
+  },
+  productGalleryContent: {
+    alignItems: 'center', paddingHorizontal: 2
+  },
+  productDetailImage: {
+    width: 220, height: 165,
+    borderRadius: 12, marginRight: 10,
+    backgroundColor: '#101820'
+  },
+  galleryHint: {
+    color: C.muted, fontSize: 10,
+    textAlign: 'center', marginTop: 7
+  },
+  editPhotoScroll: { flexGrow: 0, width: '100%' },
+  editPhotoScrollContent: { paddingRight: 8 },
   infoBox: {
     backgroundColor: C.card, borderWidth: 1,
     borderColor: C.border, borderRadius: 14,
