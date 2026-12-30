@@ -5808,21 +5808,47 @@ async function handleLogoPress() {
     );
   }
 
-  // TELA DE DESBLOQUEIO LOCAL POR PADRÃO
+  // TELA DE ENTRADA RÁPIDA — BIOMETRIA, PADRÃO OU SENHA
   if (authUser && patternLocked) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', padding: 24 }}>
         <StatusBar barStyle="light-content" />
-        <View style={{ alignItems: 'center' }}>
-          <Text style={{ color: C.green, fontSize: 36, fontWeight: '900', letterSpacing: 2 }}>MUVORA.</Text>
-          <Text style={{ color: C.white, fontSize: 21, fontWeight: '800', marginTop: 24 }}>Desenhe seu padrão</Text>
-          <Text style={{ color: C.muted, textAlign: 'center', marginTop: 8 }}>Conecte os pontos para desbloquear sua conta neste dispositivo.</Text>
-          {renderPatternGrid(verifyUnlockPattern, 'unlock')}
-          {!!patternMessage && <Text style={{ color: '#FF9EAA', textAlign: 'center', marginBottom: 12 }}>{patternMessage}</Text>}
-          <Pressable onPress={async () => { await supabase.auth.signOut(); setAuthUser(null); setPatternLocked(false); setAuthPassword(''); }} style={{ padding: 12 }}>
-            <Text style={{ color: C.green }}>Entrar com e-mail e senha</Text>
-          </Pressable>
-        </View>
+        <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
+          <View style={{ alignItems: 'center' }}>
+            <Text style={{ color: C.green, fontSize: 36, fontWeight: '900', letterSpacing: 2 }}>MUVORA.</Text>
+            <Text style={{ color: C.white, fontSize: 23, fontWeight: '800', marginTop: 24 }}>Bem-vindo de volta!</Text>
+            <Text style={{ color: C.muted, textAlign: 'center', marginTop: 8, marginBottom: 18 }}>Escolha como deseja desbloquear seu acesso.</Text>
+            {supportsPasskeys() && (
+              <Pressable
+                onPress={async () => {
+                  try {
+                    setAuthLoading(true);
+                    await supabase.auth.signOut();
+                    setAuthUser(null);
+                    setPatternLocked(false);
+                    await handlePasskeyLogin();
+                  } catch (error) {
+                    Alert.alert('Biometria indisponível', error?.message || 'Use seu padrão ou entre com sua senha.');
+                  } finally {
+                    setAuthLoading(false);
+                  }
+                }}
+                disabled={authLoading}
+                style={{ width: '100%', backgroundColor: C.green, padding: 16, borderRadius: 13, alignItems: 'center', marginBottom: 10, opacity: authLoading ? 0.6 : 1 }}
+              >
+                <Text style={{ color: C.bg, fontWeight: '900', fontSize: 15 }}>🔐 ENTRAR COM DIGITAL / ROSTO</Text>
+                <Text style={{ color: C.bg, fontSize: 11, marginTop: 4 }}>Confirmação pelo seu aparelho</Text>
+              </Pressable>
+            )}
+            <Text style={{ color: C.white, fontWeight: '800', marginTop: 12 }}>OU DESENHE SEU PADRÃO 3×3</Text>
+            <Text style={{ color: C.muted, textAlign: 'center', marginTop: 6 }}>Conecte os pontos para desbloquear neste dispositivo.</Text>
+            {renderPatternGrid(verifyUnlockPattern, 'unlock')}
+            {!!patternMessage && <Text style={{ color: '#FF9EAA', textAlign: 'center', marginBottom: 12 }}>{patternMessage}</Text>}
+            <Pressable onPress={async () => { await supabase.auth.signOut(); setAuthUser(null); setPatternLocked(false); setAuthPassword(''); }} style={{ padding: 14, marginTop: 4 }}>
+              <Text style={{ color: C.green, fontWeight: '800' }}>Usar e-mail e senha</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
       </SafeAreaView>
     );
   }
