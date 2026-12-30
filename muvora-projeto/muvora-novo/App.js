@@ -1302,7 +1302,7 @@ async function handleLogoPress() {
       console.error('Erro ao publicar anúncio:', error);
       Alert.alert(
         'Não foi possível publicar',
-        `Falha na etapa: ${publishStage}.\\n\\n${error?.message || 'Verifique sua conexão e tente novamente.'}`
+        `Falha na etapa: ${publishStage}.\n\n${error?.message || 'Verifique sua conexão e tente novamente.'}`
       );
       return;
     }
