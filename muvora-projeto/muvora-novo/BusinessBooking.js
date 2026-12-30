@@ -253,13 +253,20 @@ export default function BusinessBooking({ slug }) {
             {slotsLoading ? <View style={styles.center}><ActivityIndicator color={COLORS.green} /><Text style={styles.muted}>Buscando horários...</Text></View> :
               slots.length ? <View style={styles.scheduleCard}>
                 {[
-                  { key: 'morning', title: 'MANHÃ', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) < 12) },
-                  { key: 'afternoon', title: 'TARDE', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 12 && Number(formatTime(slot.slot_start).slice(0, 2)) < 18) },
-                  { key: 'evening', title: 'NOITE', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 18) }
-                ].filter(group => group.range.length > 0).map(group => (
-                  <View key={group.key} style={styles.timeGroup}>
-                    <Text style={styles.timeGroupTitle}>{group.title}</Text>
-                    <View style={styles.slotGrid}>
+                  { key: 'morning', title: 'MANHÃ', subtitle: 'Antes das 12h', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) < 12) },
+                  { key: 'afternoon', title: 'TARDE', subtitle: 'Das 12h às 17h59', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 12 && Number(formatTime(slot.slot_start).slice(0, 2)) < 18) },
+                  { key: 'evening', title: 'NOITE', subtitle: 'A partir das 18h', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 18) }
+                ].filter(group => group.key !== 'evening' || group.range.length > 0).map(group => (
+                  <View key={group.key} style={[styles.timeGroup, styles['timeGroup_' + group.key]]}>
+                    <View style={styles.timeGroupHeading}>
+                      <View style={[styles.timeGroupDot, group.key === 'morning' ? styles.morningDot : styles.afternoonDot]} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.timeGroupTitle}>{group.title}</Text>
+                        <Text style={styles.timeGroupSubtitle}>{group.subtitle}</Text>
+                      </View>
+                      <Text style={styles.timeGroupCount}>{group.range.length} {group.range.length === 1 ? 'horário' : 'horários'}</Text>
+                    </View>
+                    {group.range.length ? <View style={styles.slotGrid}>
                       {group.range.map(slot => {
                         const active = selectedSlot?.slot_start === slot.slot_start;
                         return <Pressable key={slot.slot_start} onPress={() => setSelectedSlot(slot)}
@@ -268,7 +275,7 @@ export default function BusinessBooking({ slug }) {
                           {active && <Text style={styles.slotSelectedMark}>✓</Text>}
                         </Pressable>;
                       })}
-                    </View>
+                    </View> : <Text style={styles.emptyPeriod}>Nenhum horário disponível neste período.</Text>}
                   </View>
                 ))}
               </View> : <View style={styles.noSlotsCard}><Text style={styles.noSlotsIcon}>☼</Text><Text style={styles.noSlotsTitle}>Sem horários disponíveis</Text><Text style={styles.muted}>Escolha outra data para consultar novos horários.</Text></View>}
@@ -319,8 +326,17 @@ const styles = StyleSheet.create({
   availableDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#69E5D4' },
   availableBadgeText: { color: '#C8FFF5', fontSize: 10, fontWeight: '900' },
   scheduleCard: { backgroundColor: COLORS.card, borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, padding: 14 },
-  timeGroup: { marginBottom: 13 },
-  timeGroupTitle: { color: '#8FA6B2', fontSize: 10, fontWeight: '900', letterSpacing: 1.5, marginBottom: 9 },
+  timeGroup: { marginBottom: 15, padding: 12, borderRadius: 13, backgroundColor: '#172630', borderWidth: 1, borderColor: '#30434D' },
+  timeGroup_morning: { borderLeftWidth: 4, borderLeftColor: '#E7B85C' },
+  timeGroup_afternoon: { borderLeftWidth: 4, borderLeftColor: '#16B8A6' },
+  timeGroupHeading: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 11 },
+  timeGroupDot: { width: 9, height: 9, borderRadius: 5 },
+  morningDot: { backgroundColor: '#E7B85C' },
+  afternoonDot: { backgroundColor: '#16B8A6' },
+  timeGroupTitle: { color: COLORS.white, fontSize: 13, fontWeight: '900', letterSpacing: 1.2 },
+  timeGroupSubtitle: { color: COLORS.muted, fontSize: 10, marginTop: 2 },
+  timeGroupCount: { color: '#B8C8CF', fontSize: 10, fontWeight: '800' },
+  emptyPeriod: { color: '#82939D', fontSize: 12, paddingVertical: 5 },
   slotGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
   slot: { minWidth: 83, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 13, paddingHorizontal: 13, borderRadius: 12, borderWidth: 1, borderColor: '#3B5964', backgroundColor: '#22343E' },
   slotActive: { borderColor: COLORS.green, backgroundColor: '#16443F', shadowColor: COLORS.green, shadowOpacity: 0.22, shadowRadius: 8, elevation: 3 },
