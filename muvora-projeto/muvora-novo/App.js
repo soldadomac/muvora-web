@@ -2836,7 +2836,7 @@ async function handleLogoPress() {
           <Text style={styles.infoText}>Situação: {expired ? 'Encerrada' : offer.status === 'paused' ? 'Pausada' : 'Ativa'}</Text>
         </View>
         {!expired && offer.status === 'active' ? (
-          <Pressable style={styles.primaryButton} onPress={() => openWhatsApp(offer.whatsapp, `Olá! Vi a promoção "${offer.title}" no MUVORA e gostaria de saber mais.`)}>
+          <Pressable style={styles.primaryButton} onPress={() => { const phone = normalizeWhatsApp(offer.whatsapp); const message = encodeURIComponent(`Olá! Vi a promoção "${offer.title}" no MUVORA e gostaria de saber mais.`); Linking.openURL(`https://wa.me/${phone}?text=${message}`).catch(() => Alert.alert('Não foi possível abrir o WhatsApp', 'Tente novamente.')); }}>
             <Text style={styles.primaryButtonText}>💬 Aproveitar promoção pelo WhatsApp</Text>
           </Pressable>
         ) : null}
