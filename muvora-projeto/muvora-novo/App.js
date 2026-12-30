@@ -2570,14 +2570,14 @@ async function handleLogoPress() {
       }
       if (!bytes || !bytes.byteLength) throw new Error('A mídia selecionada está vazia. Escolha outro arquivo.');
       const { error: uploadError } = await supabase.storage
-        .from('muvora-listing-images')
+        .from('muvora-promotion-media')
         .upload(filePath, bytes, {
           contentType: mimeType,
           upsert: false
         });
       if (uploadError) throw uploadError;
       const { data: publicData } = supabase.storage
-        .from('muvora-listing-images').getPublicUrl(filePath);
+        .from('muvora-promotion-media').getPublicUrl(filePath);
       const startsAt = new Date();
       const endsAt = new Date(startsAt.getTime() + promotionDuration * 24 * 60 * 60 * 1000);
       const payload = {
