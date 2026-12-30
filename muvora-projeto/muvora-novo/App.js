@@ -345,6 +345,9 @@ const [authLoading, setAuthLoading] = useState(true);
 const [authMode, setAuthMode] = useState('login');
 const [authEmail, setAuthEmail] = useState('');
 const [authPassword, setAuthPassword] = useState('');
+const [passkeys, setPasskeys] = useState([]);
+const [passkeysLoading, setPasskeysLoading] = useState(false);
+const [passkeyBusy, setPasskeyBusy] = useState(false);
 const [authName, setAuthName] = useState('');
 const [profileData, setProfileData] = useState({ full_name: '', phone: '', avatar_url: '' });
 const [profileLoading, setProfileLoading] = useState(false);
@@ -535,6 +538,87 @@ async function handlePasswordRecovery() {
   } finally {
     setAuthLoading(false);
   }
+}
+
+// BIOMETRIA / PASSKEYS — DISPONÍVEL NA VERSÃO WEB HTTPS.
+function supportsPasskeys() {
+  return Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    !!window.isSecureContext &&
+    !!window.PublicKeyCredential &&
+    !!navigator.credentials;
+}
+
+async function loadPasskeys() {
+  if (!authUser?.id) return;
+  try {
+    setPasskeysLoading(true);
+    const { data, error } = await supabase.auth.passkey.list();
+    if (error) throw error;
+    setPasskeys(data || []);
+  } catch (error) {
+    console.log('Erro ao carregar passkeys:', error?.message);
+    Alert.alert('Segurança', error?.message || 'Não foi possível carregar as biometrias cadastradas.');
+  } finally {
+    setPasskeysLoading(false);
+  }
+}
+
+async function handlePasskeyLogin() {
+  if (!supportsPasskeys()) {
+    Alert.alert('Biometria indisponível', 'Abra a MUVORA em um navegador compatível e seguro (HTTPS) para usar a biometria.');
+    return;
+  }
+  try {
+    setAuthLoading(true);
+    const { data, error } = await supabase.auth.signInWithPasskey();
+    if (error) throw error;
+    setAuthUser(data.user);
+    setPage('home');
+    setActiveTab('Início');
+    Alert.alert('Bem-vindo!', 'Acesso à MUVORA realizado com sua passkey.');
+  } catch (error) {
+    Alert.alert('Não foi possível entrar com biometria', error?.message || 'Tente novamente ou entre com e-mail e senha.');
+  } finally {
+    setAuthLoading(false);
+  }
+}
+
+async function handleRegisterPasskey() {
+  if (!supportsPasskeys()) {
+    Alert.alert('Biometria indisponível', 'Abra a MUVORA em um navegador compatível e seguro (HTTPS).');
+    return;
+  }
+  try {
+    setPasskeyBusy(true);
+    const { data, error } = await supabase.auth.registerPasskey();
+    if (error) throw error;
+    Alert.alert('Biometria ativada!', 'A passkey foi cadastrada neste dispositivo.');
+    await loadPasskeys();
+  } catch (error) {
+    Alert.alert('Não foi possível ativar', error?.message || 'Confirme sua conta e tente novamente.');
+  } finally {
+    setPasskeyBusy(false);
+  }
+}
+
+function handleDeletePasskey(passkey) {
+  Alert.alert('Remover acesso biométrico?', 'Este dispositivo deixará de poder entrar usando esta passkey.', [
+    { text: 'Cancelar', style: 'cancel' },
+    { text: 'Remover', style: 'destructive', onPress: async () => {
+      try {
+        setPasskeyBusy(true);
+        const { error } = await supabase.auth.passkey.delete({ passkeyId: passkey.id });
+        if (error) throw error;
+        await loadPasskeys();
+        Alert.alert('Passkey removida', 'O acesso biométrico foi removido desta conta.');
+      } catch (error) {
+        Alert.alert('Erro ao remover', error?.message || 'Não foi possível remover a passkey.');
+      } finally {
+        setPasskeyBusy(false);
+      }
+    }}
+  ]);
 }
 
 // SAIR DA CONTA
@@ -1739,7 +1823,7 @@ async function handleLogoPress() {
         <Pressable onPress={() => {
           if (page === 'checkout') setPage('ads');
           else if (page === 'paymentHistory') setPage('profile');
-          else if (page === 'editProfile') { setPage('home'); setActiveTab('Perfil'); }
+          else if (page === 'editProfile' || page === 'security') { setPage('home'); setActiveTab('Perfil'); }
           else goHome();
         }}>
           <Text style={styles.back}>← Voltar</Text>
@@ -4258,6 +4342,52 @@ async function handleLogoPress() {
     );
   }
 
+  function renderSecurity() {
+    return (
+      <>
+        {header('Segurança e biometria', 'Proteja o acesso à sua conta MUVORA')}
+        <View style={styles.profileBox}>
+          <Text style={{ color: C.white, fontSize: 16, fontWeight: 'bold', marginBottom: 10 }}>🔐 Acesso com passkey</Text>
+          <Text style={{ color: C.muted, lineHeight: 22 }}>
+            Use a digital, reconhecimento facial ou PIN do próprio aparelho para entrar. A MUVORA não recebe nem armazena sua impressão digital ou imagem facial.
+          </Text>
+        </View>
+        {!supportsPasskeys() ? (
+          <Text style={{ color: C.muted, lineHeight: 22, marginBottom: 16 }}>
+            Para cadastrar uma passkey, abra a MUVORA em um navegador compatível com WebAuthn, usando HTTPS.
+          </Text>
+        ) : (
+          <Pressable
+            onPress={handleRegisterPasskey}
+            disabled={passkeyBusy}
+            style={{ backgroundColor: C.green, padding: 16, borderRadius: 12, alignItems: 'center', marginBottom: 18, opacity: passkeyBusy ? 0.6 : 1 }}
+          >
+            <Text style={{ color: C.bg, fontWeight: 'bold' }}>{passkeyBusy ? 'AGUARDE...' : '＋ ATIVAR BIOMETRIA NESTE DISPOSITIVO'}</Text>
+          </Pressable>
+        )}
+        <Text style={styles.sectionTitle}>Dispositivos cadastrados</Text>
+        {passkeysLoading ? (
+          <Text style={{ color: C.muted }}>Carregando dispositivos...</Text>
+        ) : passkeys.length === 0 ? (
+          <Text style={{ color: C.muted, marginBottom: 16 }}>Nenhuma passkey cadastrada nesta conta.</Text>
+        ) : passkeys.map(item => (
+          <View key={item.id} style={[styles.groupCard, { alignItems: 'center' }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.groupName}>{item.friendly_name || 'Dispositivo com passkey'}</Text>
+              <Text style={styles.groupDescription}>Adicionada em {item.created_at ? new Date(item.created_at).toLocaleDateString('pt-BR') : 'data não informada'}</Text>
+            </View>
+            <Pressable onPress={() => handleDeletePasskey(item)} disabled={passkeyBusy} style={{ padding: 10 }}>
+              <Text style={{ color: '#FF7B7B', fontWeight: 'bold' }}>Remover</Text>
+            </Pressable>
+          </View>
+        ))}
+        <Pressable style={styles.secondaryButton} onPress={loadPasskeys} disabled={passkeysLoading}>
+          <Text style={styles.secondaryButtonText}>Atualizar dispositivos</Text>
+        </Pressable>
+      </>
+    );
+  }
+
   function renderProfile() {
     return (
       <>
@@ -4286,6 +4416,7 @@ async function handleLogoPress() {
           { name: 'Minhas campanhas ADS', page: 'myAds' },
           { name: 'Mensagens', page: null },
           { name: 'Endereços', page: null },
+          { name: 'Segurança e biometria', page: 'security' },
           { name: 'Configurações', page: 'editProfile' },
           { name: 'Ajuda e suporte', page: null }
         ].map(item => (
@@ -4293,7 +4424,10 @@ async function handleLogoPress() {
             key={item.name}
             style={styles.groupCard}
             onPress={() => {
-              if (item.page) setPage(item.page);
+              if (item.page === 'security') {
+                setPage('security');
+                loadPasskeys();
+              } else if (item.page) setPage(item.page);
               else Alert.alert(item.name, 'Esta página será implementada na próxima etapa.');
             }}
           >
@@ -4340,6 +4474,7 @@ async function handleLogoPress() {
     if (page === 'checkout') return renderCheckout();
     if (page === 'paymentHistory') return renderPaymentHistory();
     if (page === 'editProfile') return renderEditProfile();
+    if (page === 'security') return renderSecurity();
     if (page === 'premiumListings') return renderPremiumListings();
         if (page === 'travelPublish') return renderTravelPublish();
     if (page === 'travelDetail') return renderTravelDetail();
@@ -4431,6 +4566,15 @@ console.log('CARREGAMENTO:', authLoading);
               {authMode === 'register' ? 'CRIAR CONTA' : 'ENTRAR'}
             </Text>
           </Pressable>
+
+          {authMode === 'login' && supportsPasskeys() && (
+            <Pressable
+              onPress={handlePasskeyLogin}
+              style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.green, padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 12 }}
+            >
+              <Text style={{ color: C.green, fontWeight: 'bold', fontSize: 15 }}>🔐 ENTRAR COM BIOMETRIA</Text>
+            </Pressable>
+          )}
 
           {authMode === 'login' && (
             <Pressable onPress={handlePasswordRecovery} style={{ padding: 16, alignItems: 'center' }}>
