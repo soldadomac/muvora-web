@@ -1562,6 +1562,16 @@ async function handleLogoPress() {
     );
   }
 
+  function startPromoteListing(product) {
+    if (!product?.id || !authUser?.id || String(product.userId) !== String(authUser.id)) {
+      if (Platform.OS === 'web') globalThis.alert?.('Não foi possível identificar seu anúncio. Atualize a página.');
+      else Alert.alert('Anúncio não encontrado', 'Atualize a página e tente novamente.');
+      return;
+    }
+    setPromotionListing(product);
+    setPage('promoteListing');
+  }
+
   function openListingPromotionCheckout(product, plan) {
     if (!product?.id || !authUser?.id || String(product.userId) !== String(authUser.id)) {
       if (Platform.OS === 'web') globalThis.alert?.('Não foi possível identificar seu anúncio. Atualize a página.');
@@ -3680,7 +3690,7 @@ async function handleLogoPress() {
               <Pressable style={styles.adminApprove} onPress={() => openProduct(product)}><Text style={styles.adminActionText}>VER ANÚNCIO</Text></Pressable>
               <Pressable style={styles.adminSuspend} onPress={() => startEditListing(product)}><Text style={styles.adminActionText}>✎ EDITAR</Text></Pressable>
               <Pressable style={styles.adminReject} onPress={() => deleteMarketplaceListing(product)}><Text style={styles.adminActionText}>EXCLUIR</Text></Pressable>
-              <Pressable style={styles.promoteAdButton} onPress={() => openListingPromotionCheckout(product, plans[1])}><Text style={styles.adminActionText}>✦ IMPULSIONAR</Text></Pressable>
+              <Pressable style={styles.promoteAdButton} onPress={() => startPromoteListing(product)}><Text style={styles.adminActionText}>✦ IMPULSIONAR</Text></Pressable>
             </View>
           </View>
         ))}
@@ -3726,6 +3736,42 @@ async function handleLogoPress() {
             Ainda não representam campanhas aprovadas ou pagas.
           </Text>
         </View>
+      </>
+    );
+  }
+
+  function renderListingPromotion() {
+    if (!promotionListing) {
+      return <>{header('Impulsionar anúncio', 'Escolha um plano para destacar sua oferta')}<Text style={styles.empty}>Selecione um anúncio em Meus anúncios.</Text></>;
+    }
+    return (
+      <>
+        {header('Impulsionar anúncio', 'Dê mais visibilidade à sua oferta')}
+        <View style={styles.myAdCard}>
+          <Text style={styles.groupName}>{promotionListing.title}</Text>
+          <Text style={styles.groupDescription}>Escolha por quanto tempo deseja destacar este anúncio.</Text>
+        </View>
+        {plans.map(plan => (
+          <View style={styles.planCard} key={plan.name}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.planName}>{plan.name}</Text>
+              <Text style={styles.planDescription}>{plan.description}</Text>
+              <Text style={styles.planDays}>{plan.days} dias de destaque no Marketplace</Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={styles.planPrice}>{plan.price}</Text>
+              <Pressable style={styles.promoteAdButton} onPress={() => openListingPromotionCheckout(promotionListing, plan)}>
+                <Text style={styles.adminActionText}>ESCOLHER</Text>
+              </Pressable>
+            </View>
+          </View>
+        ))}
+        <View style={styles.notice}>
+          <Text style={styles.noticeText}>O anúncio só será destacado após a confirmação do pagamento. Nesta versão, o checkout ainda não está conectado ao Mercado Pago.</Text>
+        </View>
+        <Pressable style={styles.secondaryButton} onPress={() => setPage('myAds')}>
+          <Text style={styles.secondaryButtonText}>Voltar aos meus anúncios</Text>
+        </Pressable>
       </>
     );
   }
@@ -4271,6 +4317,7 @@ async function handleLogoPress() {
     if (page === 'ads') return renderAds();
     if (page === 'createAd') return renderCreateAd();
     if (page === 'myAds') return renderMyAds();
+    if (page === 'promoteListing') return renderListingPromotion();
     if (page === 'subscriptions') return renderSubscriptions();
     if (page === 'checkout') return renderCheckout();
     if (page === 'paymentHistory') return renderPaymentHistory();
