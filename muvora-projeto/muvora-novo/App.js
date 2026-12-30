@@ -579,7 +579,7 @@ async function handleLogout() {
         const { data, error } = await supabase
           .from('marketplace_promotions')
           .select('listing_id')
-          .eq('payment_status', 'paid')
+          .or('payment_status.eq.paid,is_demo.eq.true')
           .eq('status', 'active')
           .not('starts_at', 'is', null)
           .not('ends_at', 'is', null)
@@ -1572,42 +1572,42 @@ async function handleLogoPress() {
     setPage('promoteListing');
   }
 
-  function openListingPromotionCheckout(product, plan) {
+  async function openListingPromotionCheckout(product, plan) {
     if (!product?.id || !authUser?.id || String(product.userId) !== String(authUser.id)) {
       if (Platform.OS === 'web') globalThis.alert?.('Não foi possível identificar seu anúncio. Atualize a página.');
       else Alert.alert('Anúncio não encontrado', 'Atualize a página e tente novamente.');
       return;
     }
-    const amount = Number(String(plan.price).replace('R
-    if (!adTitle.trim() || !adAdvertiser.trim()) {
-      Alert.alert('Preencha os dados', 'Informe o título e o anunciante.');
-      return;
+    const amount = Number(String(plan.price).replace('R$', '').replace(/\\./g, '').replace(',', '.').trim());
+    const startsAt = new Date();
+    const endsAt = new Date(startsAt.getTime() + plan.days * 24 * 60 * 60 * 1000);
+    try {
+      const { error } = await supabase.from('marketplace_promotions').insert({
+        listing_id: product.id,
+        owner_id: authUser.id,
+        plan_name: plan.name,
+        amount,
+        payment_status: 'pending',
+        status: 'active',
+        is_demo: true,
+        starts_at: startsAt.toISOString(),
+        ends_at: endsAt.toISOString()
+      });
+      if (error) throw error;
+      setPremiumListingIds(old => Array.from(new Set([...old, String(product.id)])));
+      setPromotionListing(null);
+      setPage('myAds');
+      if (Platform.OS === 'web') {
+        globalThis.alert?.('Impulsionamento de teste ativado! Seu anúncio já está em destaque no Marketplace por ' + plan.days + ' dias. Nenhuma cobrança foi realizada.');
+      } else {
+        Alert.alert('Destaque ativado!', 'Seu anúncio já está em destaque no Marketplace por ' + plan.days + ' dias. Nenhuma cobrança foi realizada.');
+      }
+    } catch (error) {
+      console.error('Erro ao ativar impulsionamento de teste:', error);
+      const message = error?.message || 'Tente novamente.';
+      if (Platform.OS === 'web') globalThis.alert?.('Não foi possível ativar o destaque: ' + message);
+      else Alert.alert('Erro ao impulsionar', message);
     }
-
-    if (!selectedMedia) {
-      Alert.alert('Escolha uma mídia', `Selecione uma ${adFormat.toLowerCase()}.`);
-      return;
-    }
-
-    const plan = plans.find(p => p.name === adPlan);
-    if (!plan) return;
-
-    setSelectedBillingItem({
-      id: 'ad-' + Date.now(),
-      type: 'Campanha MUVORA ADS',
-      name: `Plano ${plan.name}`,
-      description: `${plan.days} dias de divulgação`,
-      price: plan.price,
-      advertiser: adAdvertiser.trim(),
-      title: adTitle.trim(),
-      format: adFormat,
-      media: selectedMedia,
-      duration: plan.days,
-      plan: plan.name
-    });
-
-    setPaymentMethod('Pix');
-    setPage('checkout');
   }
 
   async function registerDemoOrder() {
@@ -1917,7 +1917,7 @@ async function handleLogoPress() {
         <View style={styles.adsHeading}>
           <View style={{ flex: 1 }}>
             <Text style={styles.sectionTitle}>Destaques do Marketplace</Text>
-            <Text style={styles.subtitle}>Anúncios com promoção paga e ativa</Text>
+            <Text style={styles.subtitle}>Anúncios com promoção ativa</Text>
           </View>
           <Pressable onPress={() => setPage('premiumListings')}>
             <Text style={styles.seeAll}>Ver todos →</Text>
@@ -1928,7 +1928,7 @@ async function handleLogoPress() {
           : <View style={styles.emptyCategory}>
               <Text style={styles.emptyCategoryIcon}>✦</Text>
               <Text style={styles.emptyCategoryTitle}>Em breve, novidades Premium</Text>
-              <Text style={styles.emptyCategoryText}>Aqui aparecem somente anúncios com pagamento confirmado e promoção ativa.</Text>
+              <Text style={styles.emptyCategoryText}>Aqui aparecem anúncios com promoção ativa, inclusive destaques demonstrativos de teste.</Text>
             </View>
         }
       </>
@@ -1941,13 +1941,13 @@ async function handleLogoPress() {
     );
     return (
       <>
-        {header('Anúncios Premium', 'Ofertas com promoção paga e ativa')}
+        {header('Anúncios Premium', 'Ofertas em destaque no Marketplace')}
         {premiumProducts.length > 0
           ? premiumProducts.map(productCard)
           : <View style={styles.emptyCategory}>
               <Text style={styles.emptyCategoryIcon}>✦</Text>
               <Text style={styles.emptyCategoryTitle}>Nenhum anúncio Premium ativo ainda</Text>
-              <Text style={styles.emptyCategoryText}>Quando um vendedor contratar uma promoção e o pagamento for confirmado, o anúncio aparecerá aqui.</Text>
+              <Text style={styles.emptyCategoryText}>Quando um vendedor ativar uma promoção, o anúncio aparecerá aqui. Os destaques de teste não geram cobrança.</Text>
             </View>
         }
       </>
