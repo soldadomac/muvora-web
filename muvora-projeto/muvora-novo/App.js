@@ -814,9 +814,9 @@ async function handleLogout() {
         .filter(Boolean);
       const formattedNumber = formattedParts
         .slice(1)
-        .map(part => part.match(/^(\\d+[A-Za-z]?)\\b/)?.[1] || '')
+        .map(part => part.match(/^(\d+[A-Za-z]?)\b/)?.[1] || '')
         .find(Boolean) || '';
-      const formattedZip = formattedAddress.match(/\\b\\d{5}-?\\d{3}\\b/)?.[0] || '';
+      const formattedZip = formattedAddress.match(/\b\d{5}-?\d{3}\b/)?.[0] || '';
 
       // Não inventar dados: usar o endereço formatado apenas como fallback
       // quando o provedor não preencher os campos estruturados.
@@ -850,8 +850,8 @@ async function handleLogout() {
         missingFields.length ? 'Localização parcial' : 'Localização encontrada',
         `${foundAddress || 'As coordenadas foram obtidas.'}` +
           (missingFields.length
-            ? `\\n\\nO serviço de mapas não retornou: ${missingFields.join(', ')}. Complete esses campos manualmente.`
-            : '\\n\\nConfira os dados antes de publicar.')
+            ? `\n\nO serviço de mapas não retornou: ${missingFields.join(', ')}. Complete esses campos manualmente.`
+            : '\n\nConfira os dados antes de publicar.')
       );
     } catch (error) {
       Alert.alert(
