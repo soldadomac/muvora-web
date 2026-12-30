@@ -6527,14 +6527,29 @@ async function handleLogoPress() {
     }
   }
 
+  function businessDateToISO(value) {
+    const match = String(value || '').match(/^(\\d{2})\\/(\\d{2})\\/(\\d{4})$/);
+    if (!match) return '';
+    const day = Number(match[1]), month = Number(match[2]), year = Number(match[3]);
+    const date = new Date(year, month - 1, day);
+    if (year < 1900 || date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return '';
+    return String(year).padStart(4, '0') + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+  }
+
+  function formatBusinessDateBR(value) {
+    const match = String(value || '').match(/^(\\d{4})-(\\d{2})-(\\d{2})/);
+    return match ? match[3] + '/' + match[2] + '/' + match[1] : String(value || '');
+  }
+
   async function saveBusinessException() {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(businessExceptionForm.exception_date)) {
-      Alert.alert('Data inválida', 'Informe a data no formato AAAA-MM-DD.'); return;
+    const exceptionDateISO = businessDateToISO(businessExceptionForm.exception_date);
+    if (!exceptionDateISO) {
+      Alert.alert('Data inválida', 'Informe uma data válida no formato DD/MM/AAAA.'); return;
     }
     try {
       setBusinessSaving(true);
       const { data, error } = await supabase.from('business_schedule_exceptions').insert({
-        store_id: selectedBusiness.id, exception_date: businessExceptionForm.exception_date,
+        store_id: selectedBusiness.id, exception_date: exceptionDateISO,
         title: businessExceptionForm.title.trim() || 'Feriado / horário especial',
         is_closed: !!businessExceptionForm.is_closed,
         opens_at: businessExceptionForm.is_closed ? null : businessExceptionForm.opens_at,
@@ -6690,13 +6705,17 @@ async function handleLogoPress() {
         </View>;
       }) : <View style={styles.emptyCategory}><Text style={styles.emptyCategoryText}>Nenhum agendamento futuro recebido pelo link.</Text></View>}
 
-      {businessSectionTitle('📅 Feriados, folgas e datas especiais','Data no formato AAAA-MM-DD.')}
-      {businessInput('Data',businessExceptionForm.exception_date,v=>setBusinessExceptionForm(x=>({...x,exception_date:v})),'2027-01-01')}
+      {businessSectionTitle('📅 Feriados, folgas e datas especiais','Informe a data no padrão brasileiro: DD/MM/AAAA.')}
+      {businessInput('Data',businessExceptionForm.exception_date,v=>{
+        const digits=String(v||'').replace(/\\D/g,'').slice(0,8);
+        const shown=digits.length>4?digits.slice(0,2)+'/'+digits.slice(2,4)+'/'+digits.slice(4):digits.length>2?digits.slice(0,2)+'/'+digits.slice(2):digits;
+        setBusinessExceptionForm(x=>({...x,exception_date:shown}));
+      },'DD/MM/AAAA',{keyboardType:'numeric'})}
       {businessInput('Descrição',businessExceptionForm.title,v=>setBusinessExceptionForm(x=>({...x,title:v})),'Ex.: Ano Novo, férias, manutenção')}
       <Pressable onPress={()=>setBusinessExceptionForm(x=>({...x,is_closed:!x.is_closed}))} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{businessExceptionForm.is_closed?'Fechado neste dia (toque para horário especial)':'Horário especial (toque para fechar)'}</Text></Pressable>
       {!businessExceptionForm.is_closed&&<View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}>{businessInput('Abre',businessExceptionForm.opens_at,v=>setBusinessExceptionForm(x=>({...x,opens_at:v})),'09:00')}</View><View style={{flex:1}}>{businessInput('Fecha',businessExceptionForm.closes_at,v=>setBusinessExceptionForm(x=>({...x,closes_at:v})),'18:00')}</View></View>}
       <Pressable disabled={businessSaving} style={styles.primaryButton} onPress={saveBusinessException}><Text style={styles.primaryButtonText}>＋ Adicionar data especial</Text></Pressable>
-      {businessExceptions.map(item=><View key={item.id} style={styles.groupCard}><View style={{flex:1}}><Text style={styles.groupName}>{item.title||'Data especial'}</Text><Text style={styles.groupDescription}>{item.exception_date} · {item.is_closed?'Fechado':String(item.opens_at).slice(0,5)+' às '+String(item.closes_at).slice(0,5)}</Text></View><Pressable onPress={()=>deleteBusinessRow('business_schedule_exceptions',item.id,setBusinessExceptions)}><Text style={{color:'#FF9EAA',fontWeight:'900'}}>Remover</Text></Pressable></View>)}
+      {businessExceptions.map(item=><View key={item.id} style={styles.groupCard}><View style={{flex:1}}><Text style={styles.groupName}>{item.title||'Data especial'}</Text><Text style={styles.groupDescription}>{formatBusinessDateBR(item.exception_date)} · {item.is_closed?'Fechado':String(item.opens_at).slice(0,5)+' às '+String(item.closes_at).slice(0,5)}</Text></View><Pressable onPress={()=>deleteBusinessRow('business_schedule_exceptions',item.id,setBusinessExceptions)}><Text style={{color:'#FF9EAA',fontWeight:'900'}}>Remover</Text></Pressable></View>)}
 
       {businessSectionTitle('📦 Estoque e produtos','Acompanhe quantidades disponíveis e preços de venda.')}
       {businessInput('Nome do produto',businessInventoryForm.name,v=>setBusinessInventoryForm(x=>({...x,name:v})),'Ex.: pomada modeladora')}
