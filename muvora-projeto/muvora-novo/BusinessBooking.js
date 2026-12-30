@@ -19,6 +19,28 @@ function localDateInPortoVelho() {
   return values.year + '-' + values.month + '-' + values.day;
 }
 
+function formatDateBR(isoDate) {
+  const match = String(isoDate || '').match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);
+  return match ? match[3] + '/' + match[2] + '/' + match[1] : '';
+}
+
+function parseDateBR(value) {
+  const digits = String(value || '').replace(/\\D/g, '').slice(0, 8);
+  const display = digits.length > 4
+    ? digits.slice(0, 2) + '/' + digits.slice(2, 4) + '/' + digits.slice(4)
+    : digits.length > 2
+      ? digits.slice(0, 2) + '/' + digits.slice(2)
+      : digits;
+  if (digits.length !== 8) return { display, iso: null };
+  const day = Number(digits.slice(0, 2));
+  const month = Number(digits.slice(2, 4));
+  const year = Number(digits.slice(4, 8));
+  const check = new Date(Date.UTC(year, month - 1, day));
+  const valid = year >= 2020 && check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 && check.getUTCDate() === day;
+  return { display, iso: valid ? year + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0') : null };
+}
+
 function money(value) {
   return Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
@@ -28,6 +50,7 @@ export default function BusinessBooking({ slug }) {
   const [services, setServices] = useState([]);
   const [staff, setStaff] = useState([]);
   const [date, setDate] = useState(localDateInPortoVelho);
+  const [dateInput, setDateInput] = useState(formatDateBR(localDateInPortoVelho()));
   const [serviceId, setServiceId] = useState('');
   const [staffId, setStaffId] = useState('');
   const [slots, setSlots] = useState([]);
@@ -206,8 +229,19 @@ export default function BusinessBooking({ slug }) {
             </>}
 
             <Text style={styles.sectionTitle}>{staff.length ? '3.' : '2.'} Escolha a data</Text>
-            <TextInput value={date} onChangeText={value => { setDate(value); setSelectedSlot(null); }}
-              placeholder="AAAA-MM-DD" placeholderTextColor="#82909B" style={styles.input} />
+            <TextInput value={dateInput} onChangeText={value => {
+              const parsed = parseDateBR(value);
+              setDateInput(parsed.display);
+              if (parsed.iso) {
+                setDate(parsed.iso);
+                setSelectedSlot(null);
+              } else {
+                setSelectedSlot(null);
+                setSlots([]);
+              }
+            }}
+              keyboardType="numeric" maxLength={10}
+              placeholder="DD/MM/AAAA" placeholderTextColor="#82909B" style={styles.input} />
             <View style={styles.scheduleHeader}>
               <View style={styles.scheduleIcon}><Text style={styles.scheduleIconText}>◷</Text></View>
               <View style={{ flex: 1 }}>
