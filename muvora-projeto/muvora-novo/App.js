@@ -7270,6 +7270,7 @@ const styles = StyleSheet.create({
               <Pressable style={styles.adminApprove} onPress={() => openProduct(product)}><Text style={styles.adminActionText}>VER ANÚNCIO</Text></Pressable>
               <Pressable style={styles.adminSuspend} onPress={() => startEditListing(product)}><Text style={styles.adminActionText}>✎ EDITAR</Text></Pressable>
               <Pressable style={styles.adminReject} onPress={() => deleteMarketplaceListing(product)}><Text style={styles.adminActionText}>EXCLUIR</Text></Pressable>
+              <Pressable style={styles.promoteAdButton} onPress={() => startPromoteListing(product)}><Text style={styles.adminActionText}>✦ IMPULSIONAR</Text></Pressable>
             </View>
           </View>
         ))}
@@ -7862,6 +7863,7 @@ const styles = StyleSheet.create({
     if (page === 'ads') return renderAds();
     if (page === 'createAd') return renderCreateAd();
     if (page === 'myAds') return renderMyAds();
+    if (page === 'promoteListing') return renderListingPromotion();
     if (page === 'subscriptions') return renderSubscriptions();
     if (page === 'checkout') return renderCheckout();
     if (page === 'paymentHistory') return renderPaymentHistory();
