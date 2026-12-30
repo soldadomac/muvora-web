@@ -971,6 +971,10 @@ async function handleLogout() {
     const now = new Date();
     return [now.getFullYear(), String(now.getMonth()+1).padStart(2,'0'), String(now.getDate()).padStart(2,'0')].join('-');
   });
+  const [businessAgendaDateInput, setBusinessAgendaDateInput] = useState(() => {
+    const now = new Date();
+    return String(now.getDate()).padStart(2,'0') + '/' + String(now.getMonth()+1).padStart(2,'0') + '/' + now.getFullYear();
+  });
   const [businessAddressForm, setBusinessAddressForm] = useState({});
   const [businessStaffForm, setBusinessStaffForm] = useState({ full_name: '', role_title: '' });
   const [businessServiceForm, setBusinessServiceForm] = useState({ name: '', description: '', price: '', duration_minutes: '30' });
@@ -6642,10 +6646,17 @@ async function handleLogoPress() {
       {businessSectionTitle('📆 Agenda do dia', 'Horários ocupados pelos clientes ou bloqueados manualmente pelo estabelecimento.')}
       <View style={[styles.groupCard,{flexDirection:'column',alignItems:'stretch'}]}>
         <Text style={{color:C.white,fontSize:16,fontWeight:'900',marginBottom:8}}>Escolha o dia</Text>
-        <TextInput value={businessAgendaDate.split('-').reverse().join('/')} onChangeText={value=>{
-          const digits=String(value||'').replace(/\\D/g,'').slice(0,8);
+        <TextInput value={businessAgendaDateInput} onChangeText={value=>{
+          const digits=String(value||'').replace(/\D/g,'').slice(0,8);
           const shown=digits.length>4?digits.slice(0,2)+'/'+digits.slice(2,4)+'/'+digits.slice(4):digits.length>2?digits.slice(0,2)+'/'+digits.slice(2):digits;
-          if(digits.length===8){const d=digits.slice(0,2),m=digits.slice(2,4),y=digits.slice(4);const check=new Date(Number(y),Number(m)-1,Number(d));if(check.getFullYear()===Number(y)&&check.getMonth()===Number(m)-1&&check.getDate()===Number(d))setBusinessAgendaDate(y+'-'+m+'-'+d);}
+          setBusinessAgendaDateInput(shown);
+          if(digits.length===8){
+            const d=Number(digits.slice(0,2)),m=Number(digits.slice(2,4)),y=Number(digits.slice(4,8));
+            const check=new Date(y,m-1,d);
+            if(y>=2020&&check.getFullYear()===y&&check.getMonth()===m-1&&check.getDate()===d){
+              setBusinessAgendaDate(String(y).padStart(4,'0')+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0'));
+            }
+          }
         }} keyboardType="numeric" maxLength={10} placeholder="DD/MM/AAAA" placeholderTextColor="#82909B" style={{borderWidth:1,borderColor:C.border,borderRadius:12,padding:12,color:C.white,marginBottom:12}} />
         <Text style={{color:C.muted,marginBottom:12}}>Toque em um horário livre para bloquear ou em um bloqueio para liberar. Reservas de clientes não podem ser liberadas por aqui.</Text>
         {businessAgendaSlots().length ? <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
