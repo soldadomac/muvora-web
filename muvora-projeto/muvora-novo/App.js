@@ -566,6 +566,33 @@ async function handleLogout() {
   const [favorites, setFavorites] = useState([]);
 
   const [products, setProducts] = useState(initialProducts);
+  const [premiumListingIds, setPremiumListingIds] = useState([]);
+
+  // Somente campanhas com pagamento confirmado e período ativo entram nos destaques.
+  useEffect(() => {
+    let active = true;
+    async function loadPaidPromotions() {
+      try {
+        const now = new Date().toISOString();
+        const { data, error } = await supabase
+          .from('marketplace_promotions')
+          .select('listing_id')
+          .eq('payment_status', 'paid')
+          .eq('status', 'active')
+          .not('starts_at', 'is', null)
+          .not('ends_at', 'is', null)
+          .lte('starts_at', now)
+          .gt('ends_at', now);
+        if (error) throw error;
+        if (active) setPremiumListingIds((data || []).map(item => String(item.listing_id)));
+      } catch (error) {
+        console.log('Não foi possível carregar anúncios Premium:', error.message);
+        if (active) setPremiumListingIds([]);
+      }
+    }
+    loadPaidPromotions();
+    return () => { active = false; };
+  }, []);
 
   // CARREGAR ANÚNCIOS PUBLICADOS NO SUPABASE
   useEffect(() => {
@@ -1679,6 +1706,9 @@ async function handleLogoPress() {
         )}
 
         <View style={{ flex: 1 }}>
+          {premiumListingIds.includes(String(product.id)) && (
+            <Text style={styles.premiumTag}>✦ ANÚNCIO PREMIUM</Text>
+          )}
           <Text style={styles.productTitle}>{product.title}</Text>
           <Text style={styles.productDescription}>
             {isProperty
@@ -1756,8 +1786,42 @@ async function handleLogoPress() {
         <Text style={styles.subtitle}>Escolha uma área para começar</Text>
         {visibleGroups.map(groupButton)}
 
-        <Text style={styles.sectionTitle}>Destaques do Marketplace</Text>
-        {products.slice(0, 5).map(productCard)}
+        <View style={styles.adsHeading}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.sectionTitle}>Destaques do Marketplace</Text>
+            <Text style={styles.subtitle}>Anúncios com promoção paga e ativa</Text>
+          </View>
+          <Pressable onPress={() => setPage('premiumListings')}>
+            <Text style={styles.seeAll}>Ver todos →</Text>
+          </Pressable>
+        </View>
+        {products.filter(product => premiumListingIds.includes(String(product.id))).slice(0, 5).length > 0
+          ? products.filter(product => premiumListingIds.includes(String(product.id))).slice(0, 5).map(productCard)
+          : <View style={styles.emptyCategory}>
+              <Text style={styles.emptyCategoryIcon}>✦</Text>
+              <Text style={styles.emptyCategoryTitle}>Em breve, novidades Premium</Text>
+              <Text style={styles.emptyCategoryText}>Aqui aparecem somente anúncios com pagamento confirmado e promoção ativa.</Text>
+            </View>
+        }
+      </>
+    );
+  }
+
+  function renderPremiumListings() {
+    const premiumProducts = products.filter(product =>
+      premiumListingIds.includes(String(product.id))
+    );
+    return (
+      <>
+        {header('Anúncios Premium', 'Ofertas com promoção paga e ativa')}
+        {premiumProducts.length > 0
+          ? premiumProducts.map(productCard)
+          : <View style={styles.emptyCategory}>
+              <Text style={styles.emptyCategoryIcon}>✦</Text>
+              <Text style={styles.emptyCategoryTitle}>Nenhum anúncio Premium ativo ainda</Text>
+              <Text style={styles.emptyCategoryText}>Quando um vendedor contratar uma promoção e o pagamento for confirmado, o anúncio aparecerá aqui.</Text>
+            </View>
+        }
       </>
     );
   }
@@ -4054,6 +4118,7 @@ async function handleLogoPress() {
     if (page === 'checkout') return renderCheckout();
     if (page === 'paymentHistory') return renderPaymentHistory();
     if (page === 'editProfile') return renderEditProfile();
+    if (page === 'premiumListings') return renderPremiumListings();
         if (page === 'travelPublish') return renderTravelPublish();
     if (page === 'travelDetail') return renderTravelDetail();
     if (page === 'myTravelOffers') return renderMyTravelOffers();
