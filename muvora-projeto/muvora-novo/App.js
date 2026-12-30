@@ -563,7 +563,7 @@ useEffect(() => {
 // Detectar links públicos /agendar/slug sem exigir autenticação
 useEffect(() => {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return;
-  const match = window.location.pathname.match(/\\/agendar\\/([^/]+)/i);
+  const match = window.location.pathname.match(/\/agendar\/([^/]+)/i);
   if (match?.[1]) setPublicBookingSlug(decodeURIComponent(match[1]).toLowerCase());
 }, []);
 
@@ -6365,7 +6365,7 @@ async function handleLogoPress() {
   }
 
   // TELA DE ENTRADA RÁPIDA — BIOMETRIA, PADRÃO OU SENHA
-  if (authUser && patternLocked) {
+  if (authUser && patternLocked && !publicBookingSlug) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', padding: 24 }}>
         <StatusBar barStyle="light-content" />
