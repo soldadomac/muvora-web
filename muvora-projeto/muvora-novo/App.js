@@ -6011,9 +6011,9 @@ async function handleLogoPress() {
       const formattedAddress = String(place.formattedAddress || '').trim();
       const formattedParts = formattedAddress.split(',').map(part => part.trim()).filter(Boolean);
       const formattedNumber = formattedParts.slice(1)
-        .map(part => part.match(/^(\\d+[A-Za-z]?)\\b/)?.[1] || '')
+        .map(part => part.match(/^(\d+[A-Za-z]?)\\b/)?.[1] || '')
         .find(Boolean) || '';
-      const formattedZip = formattedAddress.match(/\\b\\d{5}-?\\d{3}\\b/)?.[0] || '';
+      const formattedZip = formattedAddress.match(/\\b\d{5}-?\d{3}\\b/)?.[0] || '';
 
       const found = {
         street_address: String(place.street || formattedParts[0] || '').trim(),
@@ -6528,7 +6528,7 @@ async function handleLogoPress() {
   }
 
   function businessDateToISO(value) {
-    const match = String(value || '').match(/^(\\d{2})\\/(\\d{2})\\/(\\d{4})$/);
+    const match = String(value || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
     if (!match) return '';
     const day = Number(match[1]), month = Number(match[2]), year = Number(match[3]);
     const date = new Date(year, month - 1, day);
@@ -6537,7 +6537,7 @@ async function handleLogoPress() {
   }
 
   function formatBusinessDateBR(value) {
-    const match = String(value || '').match(/^(\\d{4})-(\\d{2})-(\\d{2})/);
+    const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
     return match ? match[3] + '/' + match[2] + '/' + match[1] : String(value || '');
   }
 
@@ -6707,7 +6707,7 @@ async function handleLogoPress() {
 
       {businessSectionTitle('📅 Feriados, folgas e datas especiais','Informe a data no padrão brasileiro: DD/MM/AAAA.')}
       {businessInput('Data',businessExceptionForm.exception_date,v=>{
-        const digits=String(v||'').replace(/\\D/g,'').slice(0,8);
+        const digits=String(v||'').replace(/\D/g,'').slice(0,8);
         const shown=digits.length>4?digits.slice(0,2)+'/'+digits.slice(2,4)+'/'+digits.slice(4):digits.length>2?digits.slice(0,2)+'/'+digits.slice(2):digits;
         setBusinessExceptionForm(x=>({...x,exception_date:shown}));
       },'DD/MM/AAAA',{keyboardType:'numeric'})}
