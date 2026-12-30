@@ -6352,11 +6352,11 @@ async function handleLogoPress() {
   function normalizeBusinessTime(value) {
     const raw = String(value ?? '').trim();
     if (!raw) return null;
-    const shortHour = raw.match(/^(\\d{1,2})$/);
+    const shortHour = raw.match(/^(\d{1,2})$/);
     if (shortHour) return String(Number(shortHour[1])).padStart(2, '0') + ':00';
-    const compact = raw.match(/^(\\d{1,2})(\\d{2})$/);
+    const compact = raw.match(/^(\d{1,2})(\d{2})$/);
     if (compact) return String(Number(compact[1])).padStart(2, '0') + ':' + compact[2];
-    const full = raw.match(/^(\\d{1,2}):(\\d{2})(?::\\d{2}(?:\\.\\d+)?)?$/);
+    const full = raw.match(/^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/);
     if (full) return String(Number(full[1])).padStart(2, '0') + ':' + full[2];
     return raw;
   }
@@ -6380,11 +6380,11 @@ async function handleLogoPress() {
     }));
     const invalid = normalizedDays.find(day => !day.is_day_off && (
       !day.opens_at || !day.closes_at ||
-      !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(day.opens_at) ||
-      !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(day.closes_at) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(day.opens_at) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(day.closes_at) ||
       day.opens_at >= day.closes_at ||
-      (day.break_starts_at && !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(day.break_starts_at)) ||
-      (day.break_ends_at && !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(day.break_ends_at))
+      (day.break_starts_at && !/^([01]\d|2[0-3]):[0-5]\d$/.test(day.break_starts_at)) ||
+      (day.break_ends_at && !/^([01]\d|2[0-3]):[0-5]\d$/.test(day.break_ends_at))
     ));
     if (invalid) {
       setBusinessHoursFeedback('Confira os horários de ' + invalid.label + ': use HH:MM (ex.: 20:00) e deixe o fechamento depois da abertura.');
