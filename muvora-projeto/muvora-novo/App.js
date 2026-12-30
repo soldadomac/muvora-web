@@ -952,8 +952,10 @@ async function handleLogout() {
   const [myBusinesses, setMyBusinesses] = useState([]);
   const [selectedBusiness, setSelectedBusiness] = useState(null);
   const [businessSaving, setBusinessSaving] = useState(false);
+  const [isGettingBusinessLocation, setIsGettingBusinessLocation] = useState(false);
   const [businessForm, setBusinessForm] = useState({
     business_type: 'Barbearia', name: '', contact_phone: '',
+    street_address: '', address_number: '', neighborhood: '', postal_code: '',
     city: '', state: '', description: ''
   });
   const [businessManagerLoading, setBusinessManagerLoading] = useState(false);
@@ -5857,6 +5859,110 @@ async function handleLogoPress() {
     setBusinessForm(current => ({ ...current, [field]: value }));
   }
 
+  async function getBusinessRegistrationLocation() {
+    setIsGettingBusinessLocation(true);
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status !== 'granted') {
+        Alert.alert('Permissão necessária', 'Autorize o acesso à localização para preencher o endereço da empresa.');
+        return;
+      }
+
+      let position;
+      try {
+        position = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+          mayShowUserSettingsDialog: true
+        });
+      } catch {
+        position = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+          mayShowUserSettingsDialog: true
+        });
+      }
+
+      const coords = {
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude
+      };
+      const normalize = (address = {}) => ({
+        street: address.street || address.road || address.pedestrian || address.residential || address.name || '',
+        number: address.streetNumber || address.house_number || address.housenumber || '',
+        postal: address.postalCode || address.postcode || '',
+        neighborhood: address.district || address.neighbourhood || address.neighborhood || address.suburb || address.quarter || address.locality || '',
+        city: address.city || address.town || address.village || address.municipality || address.county || address.subregion || '',
+        state: address.region || address.state || address.state_district || ''
+      });
+
+      let place = null;
+      try {
+        const results = await Location.reverseGeocodeAsync(coords);
+        if (results?.[0]) place = normalize(results[0]);
+      } catch {}
+
+      if (!place?.city || !place?.state || !place?.street) {
+        try {
+          const url = new URL('https://photon.komoot.io/reverse');
+          url.searchParams.set('lat', String(coords.latitude));
+          url.searchParams.set('lon', String(coords.longitude));
+          url.searchParams.set('lang', 'pt');
+          const response = await fetch(url.toString());
+          if (response.ok) {
+            const data = await response.json();
+            const p = data?.features?.[0]?.properties;
+            if (p) {
+              const fallback = normalize({
+                street: p.street || p.name,
+                streetNumber: p.housenumber,
+                postalCode: p.postcode,
+                district: p.district || p.suburb || p.locality,
+                city: p.city || p.town || p.village || p.county,
+                region: p.state
+              });
+              place = Object.fromEntries(Object.keys(fallback).map(key => [
+                key, place?.[key] || fallback[key] || ''
+              ]));
+            }
+          }
+        } catch {}
+      }
+
+      if (!place || !(place.street || place.city || place.neighborhood)) {
+        Alert.alert('Endereço não encontrado', 'O GPS localizou sua posição, mas não foi possível identificar o endereço. Você pode preencher os campos manualmente.');
+        return;
+      }
+
+      setBusinessForm(current => ({
+        ...current,
+        street_address: current.street_address || place.street,
+        address_number: current.address_number || place.number,
+        neighborhood: current.neighborhood || place.neighborhood,
+        postal_code: current.postal_code || place.postal,
+        city: current.city || place.city,
+        state: current.state || place.state
+      }));
+
+      const missing = [
+        !place.street && 'rua',
+        !place.number && 'número',
+        !place.neighborhood && 'bairro',
+        !place.postal && 'CEP',
+        !place.city && 'cidade',
+        !place.state && 'estado'
+      ].filter(Boolean);
+      Alert.alert(
+        missing.length ? 'Endereço localizado parcialmente' : 'Endereço localizado',
+        missing.length
+          ? 'Preenchemos os dados encontrados. Complete ou corrija os campos que faltarem.'
+          : 'Preenchemos o endereço da empresa. Confira os dados antes de cadastrar.'
+      );
+    } catch (error) {
+      Alert.alert('Erro ao localizar endereço', error?.message || 'Verifique se o GPS está ativado e tente novamente.');
+    } finally {
+      setIsGettingBusinessLocation(false);
+    }
+  }
+
   async function handleCreateBusiness() {
     if (!businessForm.name.trim()) {
       Alert.alert('Informe o nome', 'Digite o nome da empresa ou do seu negócio.');
@@ -5875,6 +5981,10 @@ async function handleLogoPress() {
           name: businessForm.name.trim(),
           business_type: businessForm.business_type,
           contact_phone: businessForm.contact_phone.trim() || null,
+          street_address: businessForm.street_address.trim() || null,
+          address_number: businessForm.address_number.trim() || null,
+          neighborhood: businessForm.neighborhood.trim() || null,
+          postal_code: businessForm.postal_code.trim() || null,
           city: businessForm.city.trim(),
           state: businessForm.state.trim().toUpperCase(),
           description: businessForm.description.trim() || null,
@@ -5959,9 +6069,17 @@ async function handleLogoPress() {
           ))}
         </View>
         <Text style={styles.sectionTitle}>Dados do negócio</Text>
+        <Pressable disabled={isGettingBusinessLocation} style={[styles.secondaryButton, { opacity: isGettingBusinessLocation ? 0.6 : 1, marginBottom: 15 }]} onPress={getBusinessRegistrationLocation}>
+          <Text style={styles.secondaryButtonText}>{isGettingBusinessLocation ? 'Localizando endereço...' : '📍 Usar minha localização GPS'}</Text>
+        </Pressable>
+        <Text style={styles.subtitle}>O GPS pode preencher o endereço automaticamente. Confira e edite os dados se necessário.</Text>
         {[
           ['name', 'Nome da empresa ou profissional', 'Ex.: Barbearia do João'],
           ['contact_phone', 'WhatsApp de contato', '(00) 00000-0000'],
+          ['street_address', 'Rua / Avenida', 'Ex.: Avenida Brasil'],
+          ['address_number', 'Número / complemento', 'Ex.: 123, sala 2'],
+          ['neighborhood', 'Bairro', 'Seu bairro'],
+          ['postal_code', 'CEP', '00000-000'],
           ['city', 'Cidade', 'Sua cidade'],
           ['state', 'Estado (UF)', 'Ex.: RO'],
           ['description', 'Descrição (opcional)', 'Conte um pouco sobre seu negócio']
@@ -5976,7 +6094,7 @@ async function handleLogoPress() {
             style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, color: C.white, padding: 15, borderRadius: 12, marginBottom: 11, minHeight: field[0] === 'description' ? 82 : 50, textAlignVertical: field[0] === 'description' ? 'top' : 'center' }}
           />
         ))}
-        <Text style={{ color: C.muted, fontSize: 11, lineHeight: 17, marginBottom: 14 }}>Você poderá completar endereço, horários, serviços e equipe nas próximas etapas. O cadastro não ativa uma assinatura nem realiza cobrança.</Text>
+        <Text style={{ color: C.muted, fontSize: 11, lineHeight: 17, marginBottom: 14 }}>Confira o endereço preenchido pelo GPS. Você poderá corrigir os dados e configurar horários, serviços e equipe depois. O cadastro não ativa uma assinatura nem realiza cobrança.</Text>
         <Pressable disabled={businessSaving} style={[styles.primaryButton, { opacity: businessSaving ? 0.6 : 1 }]} onPress={handleCreateBusiness}>
           <Text style={styles.primaryButtonText}>{businessSaving ? 'Salvando...' : 'Criar espaço do meu negócio'}</Text>
         </Pressable>
