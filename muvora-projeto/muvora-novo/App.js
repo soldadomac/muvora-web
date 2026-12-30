@@ -6215,7 +6215,6 @@ async function handleLogoPress() {
     const weekday = new Date(date + 'T12:00:00').getDay();
     const hours = businessHours.find(item => Number(item.weekday) === weekday && !item.staff_id);
     if (!hours || hours.is_day_off || !hours.opens_at || !hours.closes_at) return [];
-    const serviceMinutes = Math.max(15, Number(businessServices[0]?.duration_minutes || 45));
     const toMinutes = value => {
       const parts = String(value || '').slice(0,5).split(':').map(Number);
       return (parts[0] || 0) * 60 + (parts[1] || 0);
@@ -6225,11 +6224,13 @@ async function handleLogoPress() {
     const breakStart = hours.break_starts_at ? toMinutes(hours.break_starts_at) : -1;
     const breakEnd = hours.break_ends_at ? toMinutes(hours.break_ends_at) : -1;
     const result = [];
-    for (let minute = open; minute + serviceMinutes <= close; minute += 45) {
-      if (breakStart >= 0 && minute < breakEnd && minute + serviceMinutes > breakStart) continue;
+    // Exibe todos os inícios de horário até o fechamento, mesmo quando
+    // o último intervalo de 45 minutos termina parcialmente no fechamento.
+    for (let minute = open; minute < close; minute += 45) {
+      const endMinute = Math.min(minute + 45, close);
+      if (breakStart >= 0 && minute < breakEnd && endMinute > breakStart) continue;
       const hh = String(Math.floor(minute / 60)).padStart(2,'0');
       const mm = String(minute % 60).padStart(2,'0');
-      const endMinute = minute + serviceMinutes;
       const eh = String(Math.floor(endMinute / 60)).padStart(2,'0');
       const em = String(endMinute % 60).padStart(2,'0');
       const start = new Date(date + 'T' + hh + ':' + mm + ':00').toISOString();
