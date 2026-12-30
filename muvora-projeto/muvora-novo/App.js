@@ -995,6 +995,25 @@ async function handleLogout() {
   const [savingListing, setSavingListing] = useState(false);
   const [premiumListingIds, setPremiumListingIds] = useState([]);
 
+
+  useEffect(() => {
+    if (page !== 'businessDashboard' || !selectedBusiness?.id) return;
+    const storeId = selectedBusiness.id;
+    const refreshAgenda = async () => {
+      const [appointments, blocks] = await Promise.all([
+        supabase.from('business_appointments').select('*').eq('store_id', storeId).in('status', ['pending','confirmed']).gte('ends_at', new Date().toISOString()).order('starts_at').limit(200),
+        supabase.from('business_schedule_blocks').select('*').eq('store_id', storeId).gte('ends_at', new Date().toISOString()).order('starts_at').limit(300)
+      ]);
+      if (!appointments.error) setBusinessAppointments(appointments.data || []);
+      if (!blocks.error) setBusinessScheduleBlocks(blocks.data || []);
+    };
+    const channel = supabase.channel('business-agenda-' + storeId)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'business_appointments', filter: 'store_id=eq.' + storeId }, refreshAgenda)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'business_schedule_blocks', filter: 'store_id=eq.' + storeId }, refreshAgenda)
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [page, selectedBusiness?.id]);
+
   // Somente campanhas com pagamento confirmado e período ativo entram nos destaques.
   useEffect(() => {
     let active = true;
