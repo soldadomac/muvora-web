@@ -96,7 +96,7 @@ export default function BusinessBooking({ slug }) {
   }, [slug]);
 
   useEffect(() => {
-    if (!store?.id || store.status !== 'active' || !store.booking_enabled || !serviceId || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) {
+    if (!store?.id || store.status !== 'active' || !store.booking_enabled || !serviceId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       setSlots([]);
       setSelectedSlot(null);
       return;
@@ -144,7 +144,7 @@ export default function BusinessBooking({ slug }) {
       setError('Escolha o profissional que realizará o atendimento.');
       return;
     }
-    if (customerName.trim().length < 2 || customerPhone.replace(/\\D/g, '').length < 10) {
+    if (customerName.trim().length < 2 || customerPhone.replace(/\D/g, '').length < 10) {
       setError('Informe seu nome e um WhatsApp válido com DDD.');
       return;
     }
