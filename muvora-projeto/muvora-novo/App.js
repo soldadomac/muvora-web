@@ -2492,6 +2492,9 @@ async function handleLogoPress() {
         <Text style={styles.subtitle}>
           Use o GPS para preencher o endereço automaticamente ou digite os dados manualmente.
         </Text>
+        <Text style={styles.subtitle}>
+          No navegador, as coordenadas são consultadas no Photon/OpenStreetMap para localizar o endereço.
+        </Text>
 
         <Pressable
           style={styles.secondaryButton}
