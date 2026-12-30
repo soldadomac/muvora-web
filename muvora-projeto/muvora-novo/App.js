@@ -531,6 +531,97 @@ useEffect(() => {
   const [favorites, setFavorites] = useState([]);
 
   const [products, setProducts] = useState(initialProducts);
+
+  // CARREGAR ANÚNCIOS PUBLICADOS NO SUPABASE
+  useEffect(() => {
+    if (!authUser?.id) return;
+
+    let active = true;
+
+    async function loadMarketplaceListings() {
+      try {
+        const { data, error } = await supabase
+          .from('marketplace_listings')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (error) throw error;
+
+        const savedProducts = (data || []).map(row => {
+          const details = row.property_details || {};
+          const images = Array.isArray(row.images)
+            ? row.images.map(image =>
+                typeof image === 'string'
+                  ? { uri: image, name: 'Foto do anúncio' }
+                  : image
+              )
+            : [];
+
+          return {
+            id: row.id,
+            title: row.title || '',
+            category: row.category || '',
+            subcategory: row.subcategory || '',
+            price: Number(row.price) || 0,
+            seller: row.seller_type === 'Loja' ? 'Loja' : 'Vendedor',
+            type: row.seller_type || 'Pessoa física',
+            icon: '📦',
+            description: row.description || '',
+            images,
+            condition: row.condition || '',
+            location: row.address || [row.city, row.state].filter(Boolean).join(' - '),
+            propertyPurpose: details.propertyPurpose || '',
+            bedrooms: details.bedrooms ?? '',
+            bathrooms: details.bathrooms ?? '',
+            parkingSpaces: details.parkingSpaces ?? '',
+            area: details.area ?? '',
+            landArea: details.landArea ?? '',
+            condominium: details.condominium || '',
+            iptu: details.iptu || '',
+            address: {
+              street: row.street || '',
+              number: row.number || '',
+              zip: row.postal_code || '',
+              neighborhood: row.neighborhood || '',
+              city: row.city || '',
+              state: row.state || ''
+            },
+            addressStreet: row.street || '',
+            addressNumber: row.number || '',
+            addressZip: row.postal_code || '',
+            addressNeighborhood: row.neighborhood || '',
+            addressCity: row.city || '',
+            addressState: row.state || '',
+            sellerWhatsApp: row.whatsapp || '',
+            coordinates: row.latitude != null && row.longitude != null
+              ? { latitude: row.latitude, longitude: row.longitude }
+              : null,
+            userId: row.user_id,
+            createdAt: row.created_at
+          };
+        });
+
+        if (active) {
+          setProducts(old => [
+            ...savedProducts,
+            ...old.filter(product =>
+              !savedProducts.some(saved => saved.id === product.id)
+            )
+          ]);
+        }
+      } catch (error) {
+        console.error('Erro ao carregar anúncios:', error);
+      }
+    }
+
+    loadMarketplaceListings();
+
+    return () => {
+      active = false;
+    };
+  }, [authUser?.id]);
+
+
   const [selectedCategory, setSelectedCategory] = useState('Eletrônicos');
   const [selectedSubcategory, setSelectedSubcategory] = useState('Celulares');
   const [selectedFilter, setSelectedFilter] = useState('Todas');
@@ -994,7 +1085,7 @@ async function handleLogoPress() {
     setPage('publish');
   }
 
-  function publishDemo() {
+  async function publishDemo() {
     if (!newTitle.trim() || !newPrice.trim()) {
       Alert.alert('Atenção', 'Preencha o título e o preço.');
       return;
@@ -1089,6 +1180,107 @@ async function handleLogoPress() {
       sellerWhatsApp: normalizeWhatsApp(sellerWhatsApp),
       coordinates: productCoordinates
     };
+
+    // Salva as fotos no Supabase Storage e o anúncio no banco.
+    try {
+      if (!authUser?.id) {
+        Alert.alert('Sessão necessária', 'Entre na sua conta para publicar o anúncio.');
+        return;
+      }
+
+      const uploadedImages = [];
+
+      for (let i = 0; i < (newProduct.images || []).length; i++) {
+        const photo = newProduct.images[i];
+        const response = await fetch(photo.uri);
+
+        if (!response.ok) {
+          throw new Error('Não foi possível ler uma das fotos selecionadas.');
+        }
+
+        const blob = await response.blob();
+        const originalPath = String(photo.uri || '').split('?')[0];
+        let extension = originalPath.split('.').pop().toLowerCase();
+
+        if (!['jpg', 'jpeg', 'png', 'webp'].includes(extension)) {
+          extension = 'jpg';
+        }
+
+        const filePath = `${authUser.id}/${Date.now()}-${i}.${extension}`;
+        const contentType = blob.type || `image/${extension === 'jpg' ? 'jpeg' : extension}`;
+
+        const { error: uploadError } = await supabase.storage
+          .from('muvora-listing-images')
+          .upload(filePath, blob, {
+            contentType,
+            upsert: false
+          });
+
+        if (uploadError) throw uploadError;
+
+        const { data: publicData } = supabase.storage
+          .from('muvora-listing-images')
+          .getPublicUrl(filePath);
+
+        uploadedImages.push({
+          uri: publicData.publicUrl,
+          name: photo.name || 'Foto do anúncio'
+        });
+      }
+
+      newProduct.images = uploadedImages;
+
+      const priceValue = typeof newProduct.price === 'number'
+        ? newProduct.price
+        : Number(String(newProduct.price || '').replace(/\D/g, '')) / 100;
+
+      const { data: savedListing, error: saveError } = await supabase
+        .from('marketplace_listings')
+        .insert({
+          user_id: authUser.id,
+          seller_type: newProduct.type || 'Pessoa física',
+          title: newProduct.title,
+          description: newProduct.description || '',
+          category: newProduct.category || '',
+          subcategory: newProduct.subcategory || '',
+          price: priceValue,
+          images: uploadedImages,
+          condition: newProduct.condition || '',
+          whatsapp: newProduct.sellerWhatsApp || '',
+          address: newProduct.location || '',
+          street: newProduct.addressStreet || '',
+          number: newProduct.addressNumber || '',
+          postal_code: newProduct.addressZip || '',
+          neighborhood: newProduct.addressNeighborhood || '',
+          city: newProduct.addressCity || '',
+          state: newProduct.addressState || '',
+          latitude: newProduct.coordinates?.latitude ?? newProduct.coordinates?.lat ?? null,
+          longitude: newProduct.coordinates?.longitude ?? newProduct.coordinates?.lng ?? null,
+          property_details: {
+            propertyPurpose: newProduct.propertyPurpose || '',
+            bedrooms: newProduct.bedrooms ?? null,
+            bathrooms: newProduct.bathrooms ?? null,
+            parkingSpaces: newProduct.parkingSpaces ?? null,
+            area: newProduct.area ?? null,
+            landArea: newProduct.landArea ?? null,
+            condominium: newProduct.condominium || '',
+            iptu: newProduct.iptu || ''
+          }
+        })
+        .select()
+        .single();
+
+      if (saveError) throw saveError;
+
+      newProduct.id = savedListing.id;
+    } catch (error) {
+      console.error('Erro ao publicar anúncio:', error);
+      Alert.alert(
+        'Não foi possível publicar',
+        error?.message || 'Verifique sua conexão e tente novamente.'
+      );
+      return;
+    }
 
     setProducts(old => [newProduct, ...old]);
 
@@ -1378,7 +1570,11 @@ async function handleLogoPress() {
               ? `${product.propertyPurpose || 'Imóvel'} · ${product.subcategory}`
               : `${product.category} · ${product.seller}`}
           </Text>
-          <Text style={styles.productPrice}>{product.price}</Text>
+          <Text style={styles.productPrice}>
+            {typeof product.price === 'number'
+              ? product.price.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+              : product.price}
+          </Text>
           {!!publicLocation && (
             <Text style={styles.productLocation}>📍 {publicLocation}</Text>
           )}
@@ -1833,7 +2029,11 @@ async function handleLogoPress() {
             </View>
           )}
 
-          <Text style={styles.productPrice}>{selectedProduct.price}</Text>
+          <Text style={styles.productPrice}>
+            {typeof selectedProduct.price === 'number'
+              ? selectedProduct.price.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+              : selectedProduct.price}
+          </Text>
           <Text style={styles.subtitle}>{selectedProduct.description}</Text>
         </View>
 
