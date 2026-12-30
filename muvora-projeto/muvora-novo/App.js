@@ -6349,6 +6349,18 @@ async function handleLogoPress() {
     finally { setBusinessSaving(false); }
   }
 
+  function normalizeBusinessTime(value) {
+    const raw = String(value ?? '').trim();
+    if (!raw) return null;
+    const shortHour = raw.match(/^(\\d{1,2})$/);
+    if (shortHour) return String(Number(shortHour[1])).padStart(2, '0') + ':00';
+    const compact = raw.match(/^(\\d{1,2})(\\d{2})$/);
+    if (compact) return String(Number(compact[1])).padStart(2, '0') + ':' + compact[2];
+    const full = raw.match(/^(\\d{1,2}):(\\d{2})(?::\\d{2}(?:\\.\\d+)?)?$/);
+    if (full) return String(Number(full[1])).padStart(2, '0') + ':' + full[2];
+    return raw;
+  }
+
   function updateBusinessHour(weekday, field, value) {
     setBusinessHoursDraft(current => current.map(day => day.weekday === weekday ? { ...day, [field]: value } : day));
   }
@@ -6359,9 +6371,23 @@ async function handleLogoPress() {
       setBusinessHoursFeedback('Não foi possível identificar o estabelecimento. Feche e abra novamente a área do negócio.');
       return;
     }
-    const invalid = businessHoursDraft.find(day => !day.is_day_off && (!day.opens_at || !day.closes_at || day.opens_at >= day.closes_at));
+    const normalizedDays = businessHoursDraft.map(day => ({
+      ...day,
+      opens_at: day.is_day_off ? null : normalizeBusinessTime(day.opens_at),
+      closes_at: day.is_day_off ? null : normalizeBusinessTime(day.closes_at),
+      break_starts_at: day.is_day_off ? null : normalizeBusinessTime(day.break_starts_at),
+      break_ends_at: day.is_day_off ? null : normalizeBusinessTime(day.break_ends_at)
+    }));
+    const invalid = normalizedDays.find(day => !day.is_day_off && (
+      !day.opens_at || !day.closes_at ||
+      !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(day.opens_at) ||
+      !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(day.closes_at) ||
+      day.opens_at >= day.closes_at ||
+      (day.break_starts_at && !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(day.break_starts_at)) ||
+      (day.break_ends_at && !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(day.break_ends_at))
+    ));
     if (invalid) {
-      setBusinessHoursFeedback('Confira os horários de ' + invalid.label + ': o fechamento precisa ser depois da abertura.');
+      setBusinessHoursFeedback('Confira os horários de ' + invalid.label + ': use HH:MM (ex.: 20:00) e deixe o fechamento depois da abertura.');
       return;
     }
     try {
@@ -6369,18 +6395,19 @@ async function handleLogoPress() {
       const { error: deleteError } = await supabase.from('business_working_hours').delete()
         .eq('store_id', selectedBusiness.id).is('staff_id', null);
       if (deleteError) throw deleteError;
-      const rows = businessHoursDraft.map(day => ({
+      const rows = normalizedDays.map(day => ({
         store_id: selectedBusiness.id, staff_id: null, weekday: day.weekday,
         is_day_off: !!day.is_day_off,
-        opens_at: day.is_day_off ? null : day.opens_at,
-        closes_at: day.is_day_off ? null : day.closes_at,
-        break_starts_at: day.is_day_off ? null : (day.break_starts_at || null),
-        break_ends_at: day.is_day_off ? null : (day.break_ends_at || null)
+        opens_at: day.opens_at,
+        closes_at: day.closes_at,
+        break_starts_at: day.break_starts_at,
+        break_ends_at: day.break_ends_at
       }));
       const { data, error } = await supabase.from('business_working_hours').insert(rows).select('*');
       if (error) throw error;
       if (!data || data.length !== 7) throw new Error('O banco não confirmou os 7 dias da semana. Tente novamente.');
       setBusinessHours(data);
+      setBusinessHoursDraft(normalizedDays);
       setBusinessHoursFeedback('✓ Horários da semana salvos com sucesso!');
     } catch (error) {
       setBusinessHoursFeedback('Não foi possível salvar: ' + (error?.message || 'Erro inesperado. Tente novamente.'));
