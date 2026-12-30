@@ -12,6 +12,7 @@ export const supabase = createClient(
   SUPABASE_ANON_KEY,
   {
     auth: {
+      experimental: { passkey: true },
       storage: AsyncStorage,
       autoRefreshToken: true,
       persistSession: true,
