@@ -782,7 +782,7 @@ async function handleLogout() {
       }
 
       const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced
+        accuracy: Location.Accuracy.High
       });
 
       const coords = {
@@ -803,12 +803,14 @@ async function handleLogout() {
         return;
       }
 
-      const gpsStreet = place.street || place.name || '';
-      const gpsNumber = place.streetNumber || '';
-      const gpsZip = place.postalCode || '';
-      const gpsNeighborhood = place.district || place.subregion || '';
-      const gpsCity = place.city || place.subregion || place.district || '';
-      const gpsState = place.region || '';
+      // O reverse geocoding pode não retornar todos os campos em todos os aparelhos.
+      // Não reutilizar o bairro como cidade: isso cria endereços incorretos.
+      const gpsStreet = String(place.street || place.name || '').trim();
+      const gpsNumber = String(place.streetNumber || '').trim();
+      const gpsZip = String(place.postalCode || '').trim();
+      const gpsNeighborhood = String(place.district || '').trim();
+      const gpsCity = String(place.city || place.subregion || '').trim();
+      const gpsState = String(place.region || '').trim();
 
       setAddressStreet(old => old.trim() ? old : gpsStreet);
       setAddressNumber(old => old.trim() ? old : gpsNumber);
