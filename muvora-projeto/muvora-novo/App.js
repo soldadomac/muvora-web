@@ -946,6 +946,26 @@ async function handleLogout() {
     business_type: 'Barbearia', name: '', contact_phone: '',
     city: '', state: '', description: ''
   });
+  const [businessManagerLoading, setBusinessManagerLoading] = useState(false);
+  const [businessStaff, setBusinessStaff] = useState([]);
+  const [businessServices, setBusinessServices] = useState([]);
+  const [businessHours, setBusinessHours] = useState([]);
+  const [businessExceptions, setBusinessExceptions] = useState([]);
+  const [businessInventory, setBusinessInventory] = useState([]);
+  const [businessAddressForm, setBusinessAddressForm] = useState({});
+  const [businessStaffForm, setBusinessStaffForm] = useState({ full_name: '', role_title: '' });
+  const [businessServiceForm, setBusinessServiceForm] = useState({ name: '', description: '', price: '', duration_minutes: '30' });
+  const [businessExceptionForm, setBusinessExceptionForm] = useState({ exception_date: '', title: '', is_closed: true, opens_at: '09:00', closes_at: '18:00' });
+  const [businessInventoryForm, setBusinessInventoryForm] = useState({ name: '', description: '', quantity: '0', unit: 'unidade', sale_price: '', low_stock_threshold: '0' });
+  const [businessHoursDraft, setBusinessHoursDraft] = useState([
+    { weekday: 0, label: 'Domingo', is_day_off: true, opens_at: '09:00', closes_at: '18:00', break_starts_at: '', break_ends_at: '' },
+    { weekday: 1, label: 'Segunda-feira', is_day_off: false, opens_at: '09:00', closes_at: '18:00', break_starts_at: '12:00', break_ends_at: '13:00' },
+    { weekday: 2, label: 'Terça-feira', is_day_off: false, opens_at: '09:00', closes_at: '18:00', break_starts_at: '12:00', break_ends_at: '13:00' },
+    { weekday: 3, label: 'Quarta-feira', is_day_off: false, opens_at: '09:00', closes_at: '18:00', break_starts_at: '12:00', break_ends_at: '13:00' },
+    { weekday: 4, label: 'Quinta-feira', is_day_off: false, opens_at: '09:00', closes_at: '18:00', break_starts_at: '12:00', break_ends_at: '13:00' },
+    { weekday: 5, label: 'Sexta-feira', is_day_off: false, opens_at: '09:00', closes_at: '18:00', break_starts_at: '12:00', break_ends_at: '13:00' },
+    { weekday: 6, label: 'Sábado', is_day_off: false, opens_at: '09:00', closes_at: '13:00', break_starts_at: '', break_ends_at: '' }
+  ]);
 
   const [search, setSearch] = useState('');
   const [sellerType, setSellerType] = useState('Pessoa física');
@@ -5853,7 +5873,7 @@ async function handleLogoPress() {
       if (error) throw error;
       setSelectedBusiness(data);
       setMyBusinesses(current => [data, ...current]);
-      setPage('businessCreated');
+      await openBusinessManagement(data);
     } catch (error) {
       Alert.alert('Não foi possível cadastrar', error.message || 'Verifique os dados e tente novamente.');
     } finally {
@@ -5887,7 +5907,7 @@ async function handleLogoPress() {
         ))}
         <Text style={styles.sectionTitle}>Meus negócios</Text>
         {myBusinesses.length > 0 ? myBusinesses.map(business => (
-          <Pressable key={business.id} onPress={() => { setSelectedBusiness(business); setPage('businessCreated'); }} style={styles.groupCard}>
+          <Pressable key={business.id} onPress={() => openBusinessManagement(business)} style={styles.groupCard}>
             <Text style={styles.groupIcon}>🏢</Text>
             <View style={{ flex: 1 }}>
               <Text style={styles.groupName}>{business.name}</Text>
@@ -5955,31 +5975,265 @@ async function handleLogoPress() {
     );
   }
 
-  function renderBusinessCreated() {
-    const business = selectedBusiness;
-    return (
-      <>
-        {header('Espaço criado', 'Seu negócio já está cadastrado no MUVORA')}
-        <View style={styles.emptyCategory}>
-          <Text style={styles.emptyCategoryIcon}>🎉</Text>
-          <Text style={styles.emptyCategoryTitle}>{business?.name || 'Seu negócio'}</Text>
-          <Text style={styles.emptyCategoryText}>Cadastro registrado com sucesso. O próximo passo será escolher o plano mensal ou anual e concluir a ativação da assinatura.</Text>
-        </View>
-        <View style={styles.banner}>
-          <Text style={styles.bannerTitle}>Próximas configurações</Text>
-          <Text style={styles.bannerText}>Vamos adicionar endereço completo, equipe, serviços, preços, horários de funcionamento, feriados e estoque.</Text>
-        </View>
-        <Pressable style={styles.primaryButton} onPress={() => setPage('businessHub')}>
-          <Text style={styles.primaryButtonText}>Voltar ao MUVORA Negócios</Text>
-        </Pressable>
-      </>
-    );
+
+  const businessMoneyNumber = value => {
+    const normalized = String(value || '').replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.');
+    const number = Number(normalized);
+    return Number.isFinite(number) ? number : 0;
+  };
+
+  async function openBusinessManagement(business) {
+    if (!business?.id) return;
+    setSelectedBusiness(business);
+    setPage('businessDashboard');
+    setBusinessManagerLoading(true);
+    try {
+      const results = await Promise.all([
+        supabase.from('stores').select('*').eq('id', business.id).single(),
+        supabase.from('business_staff').select('*').eq('store_id', business.id).order('full_name'),
+        supabase.from('business_services').select('*').eq('store_id', business.id).order('name'),
+        supabase.from('business_working_hours').select('*').eq('store_id', business.id).is('staff_id', null).order('weekday'),
+        supabase.from('business_schedule_exceptions').select('*').eq('store_id', business.id).is('staff_id', null).order('exception_date'),
+        supabase.from('business_inventory').select('*').eq('store_id', business.id).order('name')
+      ]);
+      results.forEach(result => { if (result.error) throw result.error; });
+      const store = results[0].data;
+      setSelectedBusiness(store);
+      setBusinessAddressForm({
+        street_address: store.street_address || '', address_number: store.address_number || '',
+        neighborhood: store.neighborhood || '', postal_code: store.postal_code || '',
+        city: store.city || '', state: store.state || '', contact_phone: store.contact_phone || '',
+        description: store.description || ''
+      });
+      setBusinessStaff(results[1].data || []);
+      setBusinessServices(results[2].data || []);
+      setBusinessHours(results[3].data || []);
+      setBusinessExceptions(results[4].data || []);
+      setBusinessInventory(results[5].data || []);
+      if (results[3].data?.length) setBusinessHoursDraft(current => current.map(day => {
+        const saved = results[3].data.find(item => Number(item.weekday) === day.weekday);
+        return saved ? { ...day, ...saved } : day;
+      }));
+    } catch (error) {
+      Alert.alert('Erro ao abrir gestão', error.message || 'Não foi possível carregar os dados.');
+    } finally {
+      setBusinessManagerLoading(false);
+    }
   }
+
+  async function saveBusinessAddress() {
+    try {
+      setBusinessSaving(true);
+      const { data, error } = await supabase.from('stores').update({
+        street_address: businessAddressForm.street_address || null,
+        address_number: businessAddressForm.address_number || null,
+        neighborhood: businessAddressForm.neighborhood || null,
+        postal_code: businessAddressForm.postal_code || null,
+        city: businessAddressForm.city || null,
+        state: businessAddressForm.state || null,
+        contact_phone: businessAddressForm.contact_phone || null,
+        description: businessAddressForm.description || null
+      }).eq('id', selectedBusiness.id).select('*').single();
+      if (error) throw error;
+      setSelectedBusiness(data);
+      Alert.alert('Endereço salvo', 'Os dados do estabelecimento foram atualizados.');
+    } catch (error) { Alert.alert('Não foi possível salvar', error.message || 'Verifique os dados.'); }
+    finally { setBusinessSaving(false); }
+  }
+
+  async function saveBusinessStaff() {
+    if (!businessStaffForm.full_name.trim()) { Alert.alert('Informe o nome', 'Digite o nome do profissional.'); return; }
+    try {
+      setBusinessSaving(true);
+      const { data, error } = await supabase.from('business_staff').insert({
+        store_id: selectedBusiness.id, full_name: businessStaffForm.full_name.trim(),
+        role_title: businessStaffForm.role_title.trim() || null
+      }).select('*').single();
+      if (error) throw error;
+      setBusinessStaff(current => [...current, data].sort((a,b) => a.full_name.localeCompare(b.full_name)));
+      setBusinessStaffForm({ full_name: '', role_title: '' });
+    } catch (error) { Alert.alert('Erro ao cadastrar profissional', error.message || 'Tente novamente.'); }
+    finally { setBusinessSaving(false); }
+  }
+
+  async function deleteBusinessRow(table, id, setter) {
+    Alert.alert('Confirmar exclusão', 'Deseja realmente remover este registro?', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Remover', style: 'destructive', onPress: async () => {
+        const { error } = await supabase.from(table).delete().eq('id', id).eq('store_id', selectedBusiness.id);
+        if (error) Alert.alert('Erro', error.message);
+        else setter(current => current.filter(item => item.id !== id));
+      }}
+    ]);
+  }
+
+  async function saveBusinessService() {
+    if (!businessServiceForm.name.trim()) { Alert.alert('Informe o serviço', 'Digite o nome do serviço.'); return; }
+    try {
+      setBusinessSaving(true);
+      const { data, error } = await supabase.from('business_services').insert({
+        store_id: selectedBusiness.id, name: businessServiceForm.name.trim(),
+        description: businessServiceForm.description.trim() || null,
+        price: businessMoneyNumber(businessServiceForm.price),
+        duration_minutes: Math.max(1, parseInt(businessServiceForm.duration_minutes, 10) || 30)
+      }).select('*').single();
+      if (error) throw error;
+      setBusinessServices(current => [...current, data].sort((a,b) => a.name.localeCompare(b.name)));
+      setBusinessServiceForm({ name: '', description: '', price: '', duration_minutes: '30' });
+    } catch (error) { Alert.alert('Erro ao cadastrar serviço', error.message || 'Tente novamente.'); }
+    finally { setBusinessSaving(false); }
+  }
+
+  function updateBusinessHour(weekday, field, value) {
+    setBusinessHoursDraft(current => current.map(day => day.weekday === weekday ? { ...day, [field]: value } : day));
+  }
+
+  async function saveBusinessHours() {
+    const invalid = businessHoursDraft.find(day => !day.is_day_off && (!day.opens_at || !day.closes_at || day.opens_at >= day.closes_at));
+    if (invalid) { Alert.alert('Horário inválido', 'Confira os horários de ' + invalid.label + '.'); return; }
+    try {
+      setBusinessSaving(true);
+      const { error: deleteError } = await supabase.from('business_working_hours').delete()
+        .eq('store_id', selectedBusiness.id).is('staff_id', null);
+      if (deleteError) throw deleteError;
+      const rows = businessHoursDraft.map(day => ({
+        store_id: selectedBusiness.id, staff_id: null, weekday: day.weekday,
+        is_day_off: !!day.is_day_off,
+        opens_at: day.is_day_off ? null : day.opens_at,
+        closes_at: day.is_day_off ? null : day.closes_at,
+        break_starts_at: day.is_day_off ? null : (day.break_starts_at || null),
+        break_ends_at: day.is_day_off ? null : (day.break_ends_at || null)
+      }));
+      const { data, error } = await supabase.from('business_working_hours').insert(rows).select('*');
+      if (error) throw error;
+      setBusinessHours(data || []);
+      Alert.alert('Horários salvos', 'A programação semanal foi atualizada.');
+    } catch (error) { Alert.alert('Erro ao salvar horários', error.message || 'Tente novamente.'); }
+    finally { setBusinessSaving(false); }
+  }
+
+  async function saveBusinessException() {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(businessExceptionForm.exception_date)) {
+      Alert.alert('Data inválida', 'Informe a data no formato AAAA-MM-DD.'); return;
+    }
+    try {
+      setBusinessSaving(true);
+      const { data, error } = await supabase.from('business_schedule_exceptions').insert({
+        store_id: selectedBusiness.id, exception_date: businessExceptionForm.exception_date,
+        title: businessExceptionForm.title.trim() || 'Feriado / horário especial',
+        is_closed: !!businessExceptionForm.is_closed,
+        opens_at: businessExceptionForm.is_closed ? null : businessExceptionForm.opens_at,
+        closes_at: businessExceptionForm.is_closed ? null : businessExceptionForm.closes_at
+      }).select('*').single();
+      if (error) throw error;
+      setBusinessExceptions(current => [...current, data].sort((a,b) => a.exception_date.localeCompare(b.exception_date)));
+      setBusinessExceptionForm({ exception_date: '', title: '', is_closed: true, opens_at: '09:00', closes_at: '18:00' });
+    } catch (error) { Alert.alert('Erro ao cadastrar data especial', error.message || 'Confira a data.'); }
+    finally { setBusinessSaving(false); }
+  }
+
+  async function saveBusinessInventory() {
+    if (!businessInventoryForm.name.trim()) { Alert.alert('Informe o produto', 'Digite o nome do produto.'); return; }
+    try {
+      setBusinessSaving(true);
+      const { data, error } = await supabase.from('business_inventory').insert({
+        store_id: selectedBusiness.id, name: businessInventoryForm.name.trim(),
+        description: businessInventoryForm.description.trim() || null,
+        quantity: Math.max(0, Number(businessInventoryForm.quantity) || 0),
+        unit: businessInventoryForm.unit.trim() || 'unidade',
+        sale_price: businessMoneyNumber(businessInventoryForm.sale_price),
+        low_stock_threshold: Math.max(0, Number(businessInventoryForm.low_stock_threshold) || 0)
+      }).select('*').single();
+      if (error) throw error;
+      setBusinessInventory(current => [...current, data].sort((a,b) => a.name.localeCompare(b.name)));
+      setBusinessInventoryForm({ name: '', description: '', quantity: '0', unit: 'unidade', sale_price: '', low_stock_threshold: '0' });
+    } catch (error) { Alert.alert('Erro ao cadastrar produto', error.message || 'Tente novamente.'); }
+    finally { setBusinessSaving(false); }
+  }
+
+  function businessInput(label, value, onChangeText, placeholder, options = {}) {
+    return <View style={{ marginBottom: 8 }}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <TextInput value={String(value ?? '')} onChangeText={onChangeText}
+        placeholder={placeholder || label} placeholderTextColor="#82909B"
+        keyboardType={options.keyboardType || 'default'} multiline={!!options.multiline}
+        style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, color: C.white, padding: 13, borderRadius: 11, minHeight: options.multiline ? 76 : 47, textAlignVertical: options.multiline ? 'top' : 'center' }} />
+    </View>;
+  }
+
+  function businessSectionTitle(title, subtitle) {
+    return <View style={{ marginTop: 18, marginBottom: 8 }}><Text style={styles.sectionTitle}>{title}</Text>{!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}</View>;
+  }
+
+  function renderBusinessDashboard() {
+    const field = (key, value) => setBusinessAddressForm(current => ({ ...current, [key]: value }));
+    if (businessManagerLoading) return <>{header('Gestão do negócio', 'Carregando...')}<Text style={styles.empty}>Carregando configurações...</Text></>;
+    return <>
+      {header(selectedBusiness?.name || 'Gestão do negócio', 'Configure seu espaço comercial')}
+      <View style={styles.banner}><Text style={styles.bannerEyebrow}>PAINEL DO NEGÓCIO</Text><Text style={styles.bannerTitle}>{selectedBusiness?.name}</Text><Text style={styles.bannerText}>{selectedBusiness?.business_type || 'Empresa'} · {selectedBusiness?.city || ''}/{selectedBusiness?.state || ''} · Cadastro {selectedBusiness?.status || 'pendente'}</Text></View>
+
+      {businessSectionTitle('📍 Endereço e contato', 'Complete os dados para seus clientes encontrarem o estabelecimento.')}
+      {businessInput('Rua / Avenida',businessAddressForm.street_address,v=>field('street_address',v),'Ex.: Avenida Brasil')}
+      {businessInput('Número / complemento',businessAddressForm.address_number,v=>field('address_number',v),'Ex.: 123, sala 2')}
+      {businessInput('Bairro',businessAddressForm.neighborhood,v=>field('neighborhood',v),'Seu bairro')}
+      {businessInput('CEP',businessAddressForm.postal_code,v=>field('postal_code',v),'00000-000',{keyboardType:'numeric'})}
+      {businessInput('Cidade',businessAddressForm.city,v=>field('city',v),'Sua cidade')}
+      {businessInput('Estado (UF)',businessAddressForm.state,v=>field('state',v),'RO')}
+      {businessInput('WhatsApp',businessAddressForm.contact_phone,v=>field('contact_phone',v),'(00) 00000-0000',{keyboardType:'phone-pad'})}
+      {businessInput('Descrição',businessAddressForm.description,v=>field('description',v),'Apresente seu negócio',{multiline:true})}
+      <Pressable disabled={businessSaving} style={styles.primaryButton} onPress={saveBusinessAddress}><Text style={styles.primaryButtonText}>{businessSaving?'Salvando...':'Salvar endereço e contato'}</Text></Pressable>
+
+      {businessSectionTitle('👥 Equipe e profissionais','Cadastre quem realiza os serviços.')}
+      {businessInput('Nome do profissional',businessStaffForm.full_name,v=>setBusinessStaffForm(x=>({...x,full_name:v})),'Nome completo')}
+      {businessInput('Função / especialidade',businessStaffForm.role_title,v=>setBusinessStaffForm(x=>({...x,role_title:v})),'Ex.: barbeiro, manicure, mecânico')}
+      <Pressable disabled={businessSaving} style={styles.primaryButton} onPress={saveBusinessStaff}><Text style={styles.primaryButtonText}>＋ Adicionar profissional</Text></Pressable>
+      {businessStaff.map(person=><View key={person.id} style={styles.groupCard}><View style={{flex:1}}><Text style={styles.groupName}>{person.full_name}</Text><Text style={styles.groupDescription}>{person.role_title||'Profissional'}</Text></View><Pressable onPress={()=>deleteBusinessRow('business_staff',person.id,setBusinessStaff)}><Text style={{color:'#FF9EAA',fontWeight:'900'}}>Remover</Text></Pressable></View>)}
+
+      {businessSectionTitle('✂️ Serviços e preços','Informe o valor e o tempo médio de cada atendimento.')}
+      {businessInput('Nome do serviço',businessServiceForm.name,v=>setBusinessServiceForm(x=>({...x,name:v})),'Ex.: corte masculino')}
+      {businessInput('Descrição',businessServiceForm.description,v=>setBusinessServiceForm(x=>({...x,description:v})),'Detalhes do serviço')}
+      {businessInput('Preço (R$)',businessServiceForm.price,v=>setBusinessServiceForm(x=>({...x,price:v})),'Ex.: 45,00',{keyboardType:'decimal-pad'})}
+      {businessInput('Duração em minutos',businessServiceForm.duration_minutes,v=>setBusinessServiceForm(x=>({...x,duration_minutes:v})),'30',{keyboardType:'numeric'})}
+      <Pressable disabled={businessSaving} style={styles.primaryButton} onPress={saveBusinessService}><Text style={styles.primaryButtonText}>＋ Adicionar serviço</Text></Pressable>
+      {businessServices.map(service=><View key={service.id} style={styles.groupCard}><View style={{flex:1}}><Text style={styles.groupName}>{service.name}</Text><Text style={styles.groupDescription}>R$ {Number(service.price).toFixed(2).replace('.',',')} · {service.duration_minutes} min</Text></View><Pressable onPress={()=>deleteBusinessRow('business_services',service.id,setBusinessServices)}><Text style={{color:'#FF9EAA',fontWeight:'900'}}>Remover</Text></Pressable></View>)}
+
+      {businessSectionTitle('🕒 Horários de funcionamento','Configure a agenda semanal do estabelecimento.')}
+      {businessHoursDraft.map(day=><View key={day.weekday} style={[styles.groupCard,{alignItems:'stretch',flexDirection:'column'}]}>
+        <Pressable onPress={()=>updateBusinessHour(day.weekday,'is_day_off',!day.is_day_off)} style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}><Text style={styles.groupName}>{day.label}</Text><Text style={{color:day.is_day_off?'#FF9EAA':C.green,fontWeight:'800'}}>{day.is_day_off?'Fechado — tocar para abrir':'Aberto — tocar para fechar'}</Text></Pressable>
+        {!day.is_day_off&&<View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}>{businessInput('Abre',day.opens_at,v=>updateBusinessHour(day.weekday,'opens_at',v),'09:00')}</View><View style={{flex:1}}>{businessInput('Fecha',day.closes_at,v=>updateBusinessHour(day.weekday,'closes_at',v),'18:00')}</View></View>}
+        {!day.is_day_off&&<View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}>{businessInput('Início intervalo',day.break_starts_at,v=>updateBusinessHour(day.weekday,'break_starts_at',v),'12:00')}</View><View style={{flex:1}}>{businessInput('Fim intervalo',day.break_ends_at,v=>updateBusinessHour(day.weekday,'break_ends_at',v),'13:00')}</View></View>}
+      </View>)}
+      <Pressable disabled={businessSaving} style={styles.primaryButton} onPress={saveBusinessHours}><Text style={styles.primaryButtonText}>Salvar horários da semana</Text></Pressable>
+
+      {businessSectionTitle('📅 Feriados, folgas e datas especiais','Data no formato AAAA-MM-DD.')}
+      {businessInput('Data',businessExceptionForm.exception_date,v=>setBusinessExceptionForm(x=>({...x,exception_date:v})),'2027-01-01')}
+      {businessInput('Descrição',businessExceptionForm.title,v=>setBusinessExceptionForm(x=>({...x,title:v})),'Ex.: Ano Novo, férias, manutenção')}
+      <Pressable onPress={()=>setBusinessExceptionForm(x=>({...x,is_closed:!x.is_closed}))} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{businessExceptionForm.is_closed?'Fechado neste dia (toque para horário especial)':'Horário especial (toque para fechar)'}</Text></Pressable>
+      {!businessExceptionForm.is_closed&&<View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}>{businessInput('Abre',businessExceptionForm.opens_at,v=>setBusinessExceptionForm(x=>({...x,opens_at:v})),'09:00')}</View><View style={{flex:1}}>{businessInput('Fecha',businessExceptionForm.closes_at,v=>setBusinessExceptionForm(x=>({...x,closes_at:v})),'18:00')}</View></View>}
+      <Pressable disabled={businessSaving} style={styles.primaryButton} onPress={saveBusinessException}><Text style={styles.primaryButtonText}>＋ Adicionar data especial</Text></Pressable>
+      {businessExceptions.map(item=><View key={item.id} style={styles.groupCard}><View style={{flex:1}}><Text style={styles.groupName}>{item.title||'Data especial'}</Text><Text style={styles.groupDescription}>{item.exception_date} · {item.is_closed?'Fechado':String(item.opens_at).slice(0,5)+' às '+String(item.closes_at).slice(0,5)}</Text></View><Pressable onPress={()=>deleteBusinessRow('business_schedule_exceptions',item.id,setBusinessExceptions)}><Text style={{color:'#FF9EAA',fontWeight:'900'}}>Remover</Text></Pressable></View>)}
+
+      {businessSectionTitle('📦 Estoque e produtos','Acompanhe quantidades disponíveis e preços de venda.')}
+      {businessInput('Nome do produto',businessInventoryForm.name,v=>setBusinessInventoryForm(x=>({...x,name:v})),'Ex.: pomada modeladora')}
+      {businessInput('Descrição',businessInventoryForm.description,v=>setBusinessInventoryForm(x=>({...x,description:v})),'Detalhes do produto')}
+      <View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}>{businessInput('Quantidade',businessInventoryForm.quantity,v=>setBusinessInventoryForm(x=>({...x,quantity:v})),'0',{keyboardType:'decimal-pad'})}</View><View style={{flex:1}}>{businessInput('Unidade',businessInventoryForm.unit,v=>setBusinessInventoryForm(x=>({...x,unit:v})),'unidade')}</View></View>
+      {businessInput('Preço de venda (R$)',businessInventoryForm.sale_price,v=>setBusinessInventoryForm(x=>({...x,sale_price:v})),'Ex.: 29,90',{keyboardType:'decimal-pad'})}
+      {businessInput('Avisar quando chegar a',businessInventoryForm.low_stock_threshold,v=>setBusinessInventoryForm(x=>({...x,low_stock_threshold:v})),'Ex.: 3 unidades',{keyboardType:'numeric'})}
+      <Pressable disabled={businessSaving} style={styles.primaryButton} onPress={saveBusinessInventory}><Text style={styles.primaryButtonText}>＋ Adicionar produto ao estoque</Text></Pressable>
+      {businessInventory.map(item=><View key={item.id} style={styles.groupCard}><View style={{flex:1}}><Text style={styles.groupName}>{item.name}</Text><Text style={styles.groupDescription}>{item.quantity} {item.unit} · R$ {Number(item.sale_price||0).toFixed(2).replace('.',',')} {Number(item.quantity)<=Number(item.low_stock_threshold)?'· Estoque baixo':''}</Text></View><Pressable onPress={()=>deleteBusinessRow('business_inventory',item.id,setBusinessInventory)}><Text style={{color:'#FF9EAA',fontWeight:'900'}}>Remover</Text></Pressable></View>)}
+
+      <View style={styles.notice}><Text style={styles.noticeText}>Os cadastros são salvos no banco e vinculados a este negócio. A agenda pública e os agendamentos automáticos serão ativados depois de validar a disponibilidade e a proteção contra reservas duplicadas.</Text></View>
+      <Pressable style={styles.secondaryButton} onPress={()=>setPage('businessHub')}><Text style={styles.secondaryButtonText}>Voltar aos meus negócios</Text></Pressable>
+    </>;
+  }
+
+  function renderBusinessCreated() { return renderBusinessDashboard(); }
 
   function renderContent() {
     if (page === 'businessHub') return renderBusinessHub();
     if (page === 'businessRegister') return renderBusinessRegistration();
     if (page === 'businessCreated') return renderBusinessCreated();
+    if (page === 'businessDashboard') return renderBusinessDashboard();
     if (page === 'admin') return renderAdmin();
     if (page === 'group') return renderGroup();
     if (page === 'groupCategory') return renderModuleCategory();
