@@ -473,6 +473,11 @@ const [authPassword, setAuthPassword] = useState('');
 const [passkeys, setPasskeys] = useState([]);
 const [passkeysLoading, setPasskeysLoading] = useState(false);
 const [passkeyBusy, setPasskeyBusy] = useState(false);
+const [patternLocked, setPatternLocked] = useState(false);
+const [patternDots, setPatternDots] = useState([]);
+const [patternSetupStage, setPatternSetupStage] = useState('');
+const [patternFirst, setPatternFirst] = useState('');
+const [patternMessage, setPatternMessage] = useState('');
 const [authName, setAuthName] = useState('');
 const [profileData, setProfileData] = useState({ full_name: '', phone: '', avatar_url: '' });
 const [profileLoading, setProfileLoading] = useState(false);
@@ -492,7 +497,14 @@ useEffect(() => {
       if (error) throw error;
 
       if (mounted) {
-        setAuthUser(data.session?.user ?? null);
+        const sessionUser = data.session?.user ?? null;
+        setAuthUser(sessionUser);
+        if (sessionUser && Platform.OS === 'web' && typeof localStorage !== 'undefined') {
+          try {
+            const savedPattern = JSON.parse(localStorage.getItem('muvora_pattern_v1') || 'null');
+            if (savedPattern?.userId === sessionUser.id) setPatternLocked(true);
+          } catch (e) { console.log('Não foi possível ler o padrão local:', e?.message); }
+        }
       }
     } catch (error) {
       console.log('Erro ao verificar sessão:', error.message);
@@ -732,6 +744,126 @@ async function handleRegisterPasskey() {
   } finally {
     setPasskeyBusy(false);
   }
+}
+
+// PADRÃO DE DESBLOQUEIO LOCAL (não substitui a autenticação da conta)
+async function hashUnlockPattern(pattern, salt) {
+  if (Platform.OS !== 'web' || !window?.crypto?.subtle) throw new Error('Este navegador não oferece armazenamento seguro para o padrão.');
+  const bytes = new TextEncoder().encode(String(salt) + ':' + String(pattern));
+  const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest)).map(v => v.toString(16).padStart(2, '0')).join('');
+}
+
+function selectPatternDot(index) {
+  setPatternDots(current => current.includes(index) ? current : [...current, index]);
+}
+
+function selectPatternFromTouch(event) {
+  const x = event?.locationX;
+  const y = event?.locationY;
+  if (typeof x !== 'number' || typeof y !== 'number') return;
+  const col = Math.round((x - 42) / 84);
+  const row = Math.round((y - 38) / 76);
+  if (col < 0 || col > 2 || row < 0 || row > 2) return;
+  const centerX = 42 + col * 84;
+  const centerY = 38 + row * 76;
+  if (Math.hypot(x - centerX, y - centerY) > 29) return;
+  selectPatternDot(row * 3 + col);
+}
+
+async function saveUnlockPattern() {
+  const value = patternDots.join('-');
+  if (patternDots.length < 4) {
+    setPatternMessage('Conecte pelo menos 4 pontos.');
+    return;
+  }
+  if (patternSetupStage !== 'confirm') {
+    setPatternFirst(value);
+    setPatternSetupStage('confirm');
+    setPatternDots([]);
+    setPatternMessage('Desenhe o mesmo padrão novamente para confirmar.');
+    return;
+  }
+  if (value !== patternFirst) {
+    setPatternDots([]);
+    setPatternFirst('');
+    setPatternSetupStage('');
+    setPatternMessage('Os padrões não coincidiram. Comece novamente.');
+    return;
+  }
+  try {
+    const saltBytes = new Uint8Array(16);
+    window.crypto.getRandomValues(saltBytes);
+    const salt = Array.from(saltBytes).map(v => v.toString(16).padStart(2, '0')).join('');
+    const hash = await hashUnlockPattern(value, salt);
+    localStorage.setItem('muvora_pattern_v1', JSON.stringify({ userId: authUser.id, salt, hash }));
+    setPatternSetupStage('');
+    setPatternFirst('');
+    setPatternDots([]);
+    setPatternMessage('Padrão ativado neste dispositivo.');
+    Alert.alert('Padrão ativado', 'Na próxima abertura da MUVORA neste dispositivo, você poderá desbloquear com seu desenho.');
+  } catch (error) {
+    setPatternMessage(error?.message || 'Não foi possível ativar o padrão.');
+  }
+}
+
+async function verifyUnlockPattern() {
+  const value = patternDots.join('-');
+  if (patternDots.length < 4) {
+    setPatternMessage('Conecte pelo menos 4 pontos.');
+    return;
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem('muvora_pattern_v1') || 'null');
+    if (!saved || saved.userId !== authUser?.id) throw new Error('Padrão não encontrado para esta conta.');
+    const hash = await hashUnlockPattern(value, saved.salt);
+    if (hash !== saved.hash) {
+      setPatternDots([]);
+      setPatternMessage('Padrão incorreto. Tente novamente.');
+      return;
+    }
+    setPatternLocked(false);
+    setPatternDots([]);
+    setPatternMessage('');
+  } catch (error) {
+    setPatternDots([]);
+    setPatternMessage(error?.message || 'Não foi possível validar o padrão.');
+  }
+}
+
+function disableUnlockPattern() {
+  try { localStorage.removeItem('muvora_pattern_v1'); } catch (e) {}
+  setPatternSetupStage('');
+  setPatternFirst('');
+  setPatternDots([]);
+  setPatternMessage('Padrão desativado neste dispositivo.');
+}
+
+function renderPatternGrid(onComplete, mode = 'setup') {
+  return (
+    <View style={{ width: 252, alignSelf: 'center', marginVertical: 14 }}>
+      <View
+        onStartShouldSetResponder={() => true}
+        onMoveShouldSetResponder={() => true}
+        onResponderGrant={event => selectPatternFromTouch(event.nativeEvent)}
+        onResponderMove={event => selectPatternFromTouch(event.nativeEvent)}
+        onResponderTerminationRequest={() => false}
+        style={{ width: 252, height: 228, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignContent: 'center' }}
+      >
+        {Array.from({ length: 9 }, (_, index) => (
+          <View key={index} style={{ width: 84, height: 76, alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: patternDots.includes(index) ? C.green : '#70808B', backgroundColor: patternDots.includes(index) ? C.green : C.card, alignItems: 'center', justifyContent: 'center' }}>
+              {patternDots.includes(index) && <Text style={{ color: C.bg, fontSize: 11, fontWeight: '900' }}>{patternDots.indexOf(index) + 1}</Text>}
+            </View>
+          </View>
+        ))}
+      </View>
+      <Pressable onPress={mode === 'unlock' ? verifyUnlockPattern : saveUnlockPattern} style={{ backgroundColor: C.green, padding: 13, borderRadius: 11, alignItems: 'center', marginTop: 8 }}>
+        <Text style={{ color: C.bg, fontWeight: '900' }}>{mode === 'unlock' ? 'DESBLOQUEAR' : patternSetupStage === 'confirm' ? 'CONFIRMAR PADRÃO' : 'CONTINUAR'}</Text>
+      </Pressable>
+      <Pressable onPress={() => setPatternDots([])} style={{ padding: 10, alignItems: 'center' }}><Text style={{ color: C.muted }}>Limpar desenho</Text></Pressable>
+    </View>
+  );
 }
 
 function handleDeletePasskey(passkey) {
@@ -5511,6 +5643,27 @@ async function handleLogoPress() {
             <Text style={{ color: C.bg, fontWeight: 'bold' }}>{passkeyBusy ? 'AGUARDE...' : '＋ ATIVAR BIOMETRIA NESTE DISPOSITIVO'}</Text>
           </Pressable>
         )}
+        <View style={[styles.profileBox, { marginTop: 8 }]}>
+          <Text style={{ color: C.white, fontSize: 16, fontWeight: 'bold', marginBottom: 8 }}>🔢 Desbloqueio por padrão</Text>
+          <Text style={{ color: C.muted, lineHeight: 21, marginBottom: 10 }}>
+            Crie um desenho conectando pelo menos 4 pontos em uma grade 3×3. Ele será usado para desbloquear a sessão salva neste aparelho.
+          </Text>
+          {patternSetupStage ? (
+            <>
+              <Text style={{ color: C.green, fontWeight: '700', textAlign: 'center' }}>{patternSetupStage === 'confirm' ? 'Confirme o mesmo desenho' : 'Desenhe seu novo padrão'}</Text>
+              {renderPatternGrid(saveUnlockPattern, 'setup')}
+              <Pressable onPress={() => { setPatternSetupStage(''); setPatternFirst(''); setPatternDots([]); setPatternMessage(''); }} style={{ padding: 8, alignItems: 'center' }}><Text style={{ color: C.muted }}>Cancelar</Text></Pressable>
+            </>
+          ) : (
+            <Pressable onPress={() => { setPatternDots([]); setPatternFirst(''); setPatternSetupStage('first'); setPatternMessage('Desenhe seu padrão de desbloqueio.'); }} style={{ backgroundColor: C.green, padding: 14, borderRadius: 11, alignItems: 'center' }}>
+              <Text style={{ color: C.bg, fontWeight: '900' }}>＋ CONFIGURAR PADRÃO 3×3</Text>
+            </Pressable>
+          )}
+          {!!patternMessage && <Text style={{ color: C.green, marginTop: 10, textAlign: 'center' }}>{patternMessage}</Text>}
+          {Platform.OS === 'web' && typeof localStorage !== 'undefined' && !!localStorage.getItem('muvora_pattern_v1') && (
+            <Pressable onPress={disableUnlockPattern} style={{ padding: 12, alignItems: 'center' }}><Text style={{ color: '#FF8D8D', fontWeight: '700' }}>Desativar padrão neste dispositivo</Text></Pressable>
+          )}
+        </View>
         <Text style={styles.sectionTitle}>Dispositivos cadastrados</Text>
         {passkeysLoading ? (
           <Text style={{ color: C.muted }}>Carregando dispositivos...</Text>
@@ -5651,6 +5804,25 @@ async function handleLogoPress() {
         <Text style={{ color: C.white, marginTop: 12 }}>
           Carregando sua conta...
         </Text>
+      </SafeAreaView>
+    );
+  }
+
+  // TELA DE DESBLOQUEIO LOCAL POR PADRÃO
+  if (authUser && patternLocked) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', padding: 24 }}>
+        <StatusBar barStyle="light-content" />
+        <View style={{ alignItems: 'center' }}>
+          <Text style={{ color: C.green, fontSize: 36, fontWeight: '900', letterSpacing: 2 }}>MUVORA.</Text>
+          <Text style={{ color: C.white, fontSize: 21, fontWeight: '800', marginTop: 24 }}>Desenhe seu padrão</Text>
+          <Text style={{ color: C.muted, textAlign: 'center', marginTop: 8 }}>Conecte os pontos para desbloquear sua conta neste dispositivo.</Text>
+          {renderPatternGrid(verifyUnlockPattern, 'unlock')}
+          {!!patternMessage && <Text style={{ color: '#FF9EAA', textAlign: 'center', marginBottom: 12 }}>{patternMessage}</Text>}
+          <Pressable onPress={async () => { await supabase.auth.signOut(); setAuthUser(null); setPatternLocked(false); setAuthPassword(''); }} style={{ padding: 12 }}>
+            <Text style={{ color: C.green }}>Entrar com e-mail e senha</Text>
+          </Pressable>
+        </View>
       </SafeAreaView>
     );
   }
