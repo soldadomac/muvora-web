@@ -966,6 +966,11 @@ async function handleLogout() {
   const [businessExceptions, setBusinessExceptions] = useState([]);
   const [businessInventory, setBusinessInventory] = useState([]);
   const [businessAppointments, setBusinessAppointments] = useState([]);
+  const [businessScheduleBlocks, setBusinessScheduleBlocks] = useState([]);
+  const [businessAgendaDate, setBusinessAgendaDate] = useState(() => {
+    const now = new Date();
+    return [now.getFullYear(), String(now.getMonth()+1).padStart(2,'0'), String(now.getDate()).padStart(2,'0')].join('-');
+  });
   const [businessAddressForm, setBusinessAddressForm] = useState({});
   const [businessStaffForm, setBusinessStaffForm] = useState({ full_name: '', role_title: '' });
   const [businessServiceForm, setBusinessServiceForm] = useState({ name: '', description: '', price: '', duration_minutes: '30' });
@@ -6180,6 +6185,86 @@ async function handleLogoPress() {
   }
 
 
+
+  function businessAgendaSlots() {
+    const date = businessAgendaDate;
+    if (!date || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) return [];
+    const weekday = new Date(date + 'T12:00:00').getDay();
+    const hours = businessHours.find(item => Number(item.weekday) === weekday && !item.staff_id);
+    if (!hours || hours.is_day_off || !hours.opens_at || !hours.closes_at) return [];
+    const serviceMinutes = Math.max(15, Number(businessServices[0]?.duration_minutes || 45));
+    const toMinutes = value => {
+      const parts = String(value || '').slice(0,5).split(':').map(Number);
+      return (parts[0] || 0) * 60 + (parts[1] || 0);
+    };
+    const open = toMinutes(hours.opens_at);
+    const close = toMinutes(hours.closes_at);
+    const breakStart = hours.break_starts_at ? toMinutes(hours.break_starts_at) : -1;
+    const breakEnd = hours.break_ends_at ? toMinutes(hours.break_ends_at) : -1;
+    const result = [];
+    for (let minute = open; minute + serviceMinutes <= close; minute += serviceMinutes) {
+      if (breakStart >= 0 && minute < breakEnd && minute + serviceMinutes > breakStart) continue;
+      const hh = String(Math.floor(minute / 60)).padStart(2,'0');
+      const mm = String(minute % 60).padStart(2,'0');
+      const endMinute = minute + serviceMinutes;
+      const eh = String(Math.floor(endMinute / 60)).padStart(2,'0');
+      const em = String(endMinute % 60).padStart(2,'0');
+      const start = new Date(date + 'T' + hh + ':' + mm + ':00').toISOString();
+      const end = new Date(date + 'T' + eh + ':' + em + ':00').toISOString();
+      const appointment = businessAppointments.find(item => item.status !== 'cancelled' &&
+        new Date(item.starts_at) < new Date(end) && new Date(item.ends_at) > new Date(start));
+      const block = businessScheduleBlocks.find(item =>
+        new Date(item.starts_at) < new Date(end) && new Date(item.ends_at) > new Date(start));
+      result.push({ key: date + '-' + hh + mm, label: hh + ':' + mm, start, end, appointment, block });
+    }
+    return result;
+  }
+
+  async function toggleBusinessAgendaBlock(slot) {
+    if (!selectedBusiness?.id || slot.appointment) return;
+    try {
+      if (slot.block) {
+        const { error } = await supabase.from('business_schedule_blocks').delete().eq('id', slot.block.id).eq('store_id', selectedBusiness.id);
+        if (error) throw error;
+        setBusinessScheduleBlocks(items => items.filter(item => item.id !== slot.block.id));
+      } else {
+        const { data, error } = await supabase.from('business_schedule_blocks').insert({
+          store_id: selectedBusiness.id, starts_at: slot.start, ends_at: slot.end
+        }).select('*').single();
+        if (error) throw error;
+        setBusinessScheduleBlocks(items => [...items, data]);
+      }
+    } catch (error) {
+      Alert.alert('Agenda', error.message || 'Não foi possível atualizar o horário.');
+    }
+  }
+
+  async function closeBusinessAgendaDay() {
+    const slots = businessAgendaSlots().filter(slot => !slot.appointment && !slot.block);
+    if (!slots.length) return;
+    try {
+      const rows = slots.map(slot => ({ store_id: selectedBusiness.id, starts_at: slot.start, ends_at: slot.end }));
+      const { data, error } = await supabase.from('business_schedule_blocks').insert(rows).select('*');
+      if (error) throw error;
+      setBusinessScheduleBlocks(items => [...items, ...(data || [])]);
+    } catch (error) {
+      Alert.alert('Agenda', error.message || 'Não foi possível fechar o dia.');
+    }
+  }
+
+  async function releaseBusinessAgendaDay() {
+    const blocks = businessScheduleBlocks.filter(item => item.starts_at.slice(0,10) === businessAgendaDate);
+    if (!blocks.length) return;
+    try {
+      const ids = blocks.map(item => item.id);
+      const { error } = await supabase.from('business_schedule_blocks').delete().in('id', ids).eq('store_id', selectedBusiness.id);
+      if (error) throw error;
+      setBusinessScheduleBlocks(items => items.filter(item => !ids.includes(item.id)));
+    } catch (error) {
+      Alert.alert('Agenda', error.message || 'Não foi possível liberar o dia.');
+    }
+  }
+
   const businessMoneyNumber = value => {
     const normalized = String(value || '').replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.');
     const number = Number(normalized);
@@ -6199,7 +6284,8 @@ async function handleLogoPress() {
         supabase.from('business_working_hours').select('*').eq('store_id', business.id).is('staff_id', null).order('weekday'),
         supabase.from('business_schedule_exceptions').select('*').eq('store_id', business.id).is('staff_id', null).order('exception_date'),
         supabase.from('business_inventory').select('*').eq('store_id', business.id).order('name'),
-        supabase.from('business_appointments').select('*').eq('store_id', business.id).in('status', ['pending','confirmed']).gte('starts_at', new Date().toISOString()).order('starts_at').limit(100)
+        supabase.from('business_appointments').select('*').eq('store_id', business.id).in('status', ['pending','confirmed']).gte('starts_at', new Date().toISOString()).order('starts_at').limit(100),
+        supabase.from('business_schedule_blocks').select('*').eq('store_id', business.id).gte('ends_at', new Date().toISOString()).order('starts_at').limit(200)
       ]);
       results.forEach(result => { if (result.error) throw result.error; });
       let store = results[0].data;
@@ -6222,6 +6308,7 @@ async function handleLogoPress() {
       setBusinessExceptions(results[4].data || []);
       setBusinessInventory(results[5].data || []);
       setBusinessAppointments(results[6].data || []);
+      setBusinessScheduleBlocks(results[7].data || []);
       if (results[3].data?.length) setBusinessHoursDraft(current => current.map(day => {
         const saved = results[3].data.find(item => Number(item.weekday) === day.weekday);
         return saved ? { ...day, ...saved } : day;
@@ -6531,6 +6618,33 @@ async function handleLogoPress() {
       </View>)}
       <Pressable disabled={businessSaving} style={[styles.primaryButton,{opacity:businessSaving?0.65:1}]} onPress={saveBusinessHours}><Text style={styles.primaryButtonText}>{businessSaving?'Salvando horários...':'Salvar horários da semana'}</Text></Pressable>
       {!!businessHoursFeedback && <Text accessibilityRole="alert" style={{color:businessHoursFeedback.startsWith('✓')?C.green:'#FF9EAA',fontWeight:'800',marginTop:10,marginBottom:8}}>{businessHoursFeedback}</Text>}
+
+
+      {businessSectionTitle('📆 Agenda do dia', 'Horários ocupados pelos clientes ou bloqueados manualmente pelo estabelecimento.')}
+      <View style={[styles.groupCard,{flexDirection:'column',alignItems:'stretch'}]}>
+        <Text style={{color:C.white,fontSize:16,fontWeight:'900',marginBottom:8}}>Escolha o dia</Text>
+        <TextInput value={businessAgendaDate.split('-').reverse().join('/')} onChangeText={value=>{
+          const digits=String(value||'').replace(/\\D/g,'').slice(0,8);
+          const shown=digits.length>4?digits.slice(0,2)+'/'+digits.slice(2,4)+'/'+digits.slice(4):digits.length>2?digits.slice(0,2)+'/'+digits.slice(2):digits;
+          if(digits.length===8){const d=digits.slice(0,2),m=digits.slice(2,4),y=digits.slice(4);const check=new Date(Number(y),Number(m)-1,Number(d));if(check.getFullYear()===Number(y)&&check.getMonth()===Number(m)-1&&check.getDate()===Number(d))setBusinessAgendaDate(y+'-'+m+'-'+d);}
+        }} keyboardType="numeric" maxLength={10} placeholder="DD/MM/AAAA" placeholderTextColor="#82909B" style={{borderWidth:1,borderColor:C.border,borderRadius:12,padding:12,color:C.white,marginBottom:12}} />
+        <Text style={{color:C.muted,marginBottom:12}}>Toque em um horário livre para bloquear ou em um bloqueio para liberar. Reservas de clientes não podem ser liberadas por aqui.</Text>
+        {businessAgendaSlots().length ? <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
+          {businessAgendaSlots().map(slot=>{
+            const occupied=!!slot.appointment||!!slot.block;
+            const label=slot.appointment?.customer_name || (slot.block?'OCUPADO':'LIVRE');
+            return <Pressable key={slot.key} onPress={()=>toggleBusinessAgendaBlock(slot)} style={{width:'23%',minWidth:66,minHeight:76,borderWidth:1.5,borderColor:occupied?'#E32636':'#B9A52D',backgroundColor:occupied?'#350910':'#15191B',borderRadius:14,alignItems:'center',justifyContent:'center',padding:5}}>
+              <Text style={{color:occupied?'#FF3447':'#F1D43B',fontWeight:'900',fontSize:15,textDecorationLine:occupied?'line-through':'none'}}>{slot.label}</Text>
+              <Text numberOfLines={1} style={{color:occupied?'#FF6470':'#A6E85B',fontWeight:'800',fontSize:10,marginTop:3}}>{label}</Text>
+            </Pressable>;
+          })}
+        </View> : <Text style={{color:C.muted}}>Não há expediente configurado para este dia. Confira os horários de funcionamento.</Text>}
+        <View style={{flexDirection:'row',gap:8,marginTop:14}}>
+          <Pressable onPress={closeBusinessAgendaDay} style={{flex:1,borderWidth:1,borderColor:'#E32636',borderRadius:12,padding:12,alignItems:'center'}}><Text style={{color:'#FF3447',fontWeight:'900',textAlign:'center'}}>Fechar dia todo</Text></Pressable>
+          <Pressable onPress={releaseBusinessAgendaDay} style={{flex:1,borderWidth:1,borderColor:'#B9A52D',borderRadius:12,padding:12,alignItems:'center'}}><Text style={{color:'#F1D43B',fontWeight:'900',textAlign:'center'}}>Liberar dia todo</Text></Pressable>
+        </View>
+        <Text style={{color:C.white,fontSize:15,marginTop:14}}>Livres: <Text style={{color:C.green,fontWeight:'900'}}>{businessAgendaSlots().filter(slot=>!slot.appointment&&!slot.block).length}</Text> · Ocupados: <Text style={{color:'#FF3447',fontWeight:'900'}}>{businessAgendaSlots().filter(slot=>slot.appointment||slot.block).length}</Text></Text>
+      </View>
 
       {businessSectionTitle('📆 Agendamentos recebidos', 'Reservas feitas pelos clientes diretamente pelo seu link.')}
       {businessAppointments.length ? businessAppointments.map(item => {
