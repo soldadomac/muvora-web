@@ -8,6 +8,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { supabase } from './Supabase.js';
+import BusinessBooking from './BusinessBooking';
 
 const C = {
   bg: '#101820', card: '#1C2A34', border: '#2B3B46',
@@ -472,6 +473,7 @@ const moduleCategoryIcons = {
 export default function App() {
 // AUTENTICAÇÃO GLOBAL MUVORA
 const [authUser, setAuthUser] = useState(null);
+const [publicBookingSlug, setPublicBookingSlug] = useState('');
 const [authLoading, setAuthLoading] = useState(true);
 const [authMode, setAuthMode] = useState('login');
 const [authEmail, setAuthEmail] = useState('');
@@ -556,6 +558,13 @@ useEffect(() => {
     mounted = false;
     subscription.unsubscribe();
   };
+}, []);
+
+// Detectar links públicos /agendar/slug sem exigir autenticação
+useEffect(() => {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+  const match = window.location.pathname.match(/\\/agendar\\/([^/]+)/i);
+  if (match?.[1]) setPublicBookingSlug(decodeURIComponent(match[1]).toLowerCase());
 }, []);
 
 // CARREGAR E GARANTIR O PERFIL DO USUÁRIO
@@ -934,6 +943,7 @@ async function handleLogout() {
 }
 
   const [statusBanco, setStatusBanco] = useState('Verificando conexão...');
+  const [businessLogoBusy, setBusinessLogoBusy] = useState(false);
   const [page, setPage] = useState('home');
   const [activeTab, setActiveTab] = useState('Início');
   const [selectedGroup, setSelectedGroup] = useState(null);
@@ -5866,9 +5876,10 @@ async function handleLogoPress() {
           contact_phone: businessForm.contact_phone.trim() || null,
           city: businessForm.city.trim(),
           state: businessForm.state.trim().toUpperCase(),
-          description: businessForm.description.trim() || null
+          description: businessForm.description.trim() || null,
+          public_slug: businessForm.name.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + Math.random().toString(36).slice(2, 7)
         })
-        .select('id,name,business_type,city,state,status,created_at')
+        .select('id,name,business_type,city,state,status,created_at,public_slug,logo_url')
         .single();
       if (error) throw error;
       setSelectedBusiness(data);
@@ -5997,7 +6008,13 @@ async function handleLogoPress() {
         supabase.from('business_inventory').select('*').eq('store_id', business.id).order('name')
       ]);
       results.forEach(result => { if (result.error) throw result.error; });
-      const store = results[0].data;
+      let store = results[0].data;
+      if (!store.public_slug) {
+        const slug = store.name.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + String(store.id).slice(0, 6);
+        const { data: updatedStore, error: slugError } = await supabase.from('stores').update({ public_slug: slug }).eq('id', store.id).select('*').single();
+        if (slugError) throw slugError;
+        store = updatedStore;
+      }
       setSelectedBusiness(store);
       setBusinessAddressForm({
         street_address: store.street_address || '', address_number: store.address_number || '',
@@ -6019,6 +6036,59 @@ async function handleLogoPress() {
     } finally {
       setBusinessManagerLoading(false);
     }
+  }
+
+  function businessBookingUrl(business = selectedBusiness) {
+    if (!business?.public_slug) return '';
+    const origin = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : 'https://muvora-web.pages.dev';
+    return origin + '/agendar/' + business.public_slug;
+  }
+
+  async function shareBusinessBookingLink() {
+    const url = businessBookingUrl();
+    if (!url) return;
+    try { await Linking.openURL('https://wa.me/?text=' + encodeURIComponent('Agende seu horário com ' + selectedBusiness.name + ': ' + url)); }
+    catch (error) { Alert.alert('Não foi possível compartilhar', error?.message || url); }
+  }
+
+  async function pickBusinessLogo() {
+    if (!selectedBusiness?.id || !authUser?.id) return;
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) { Alert.alert('Permissão necessária', 'Permita o acesso à galeria para escolher a logomarca.'); return; }
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.9, base64: true });
+      if (result.canceled || !result.assets?.[0]) return;
+      setBusinessLogoBusy(true);
+      const asset = result.assets[0];
+      const mime = ['image/png','image/webp'].includes(asset.mimeType) ? asset.mimeType : 'image/jpeg';
+      const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+      const bytes = asset.base64 ? base64ToUint8Array(asset.base64) : new Uint8Array(await (await fetch(asset.uri)).arrayBuffer());
+      if (!bytes.length) throw new Error('Não foi possível ler a imagem.');
+      const filePath = authUser.id + '/' + selectedBusiness.id + '/' + Date.now() + '.' + ext;
+      const { error: uploadError } = await supabase.storage.from('muvora-business-logos').upload(filePath, bytes, { contentType: mime, cacheControl: '3600', upsert: false });
+      if (uploadError) throw uploadError;
+      const { data: publicFile } = supabase.storage.from('muvora-business-logos').getPublicUrl(filePath);
+      const { data, error } = await supabase.from('stores').update({ logo_url: publicFile.publicUrl }).eq('id', selectedBusiness.id).select('*').single();
+      if (error) throw error;
+      setSelectedBusiness(data);
+      Alert.alert('Logomarca atualizada', 'A identidade visual do seu negócio foi salva.');
+    } catch (error) { Alert.alert('Erro ao enviar logomarca', error?.message || 'Tente novamente.'); }
+    finally { setBusinessLogoBusy(false); }
+  }
+
+  async function toggleBusinessOnlineBooking() {
+    if (selectedBusiness?.status !== 'active') {
+      Alert.alert('Espaço ainda não liberado', 'O agendamento online será ativado quando o cadastro da empresa estiver ativo.');
+      return;
+    }
+    try {
+      setBusinessSaving(true);
+      const { data, error } = await supabase.from('stores').update({ booking_enabled: !selectedBusiness.booking_enabled }).eq('id', selectedBusiness.id).select('*').single();
+      if (error) throw error;
+      setSelectedBusiness(data);
+      Alert.alert(data.booking_enabled ? 'Agendamento online ativado' : 'Agendamento online pausado', data.booking_enabled ? 'Os clientes já podem reservar pelo link.' : 'O link ficará pausado para novas reservas.');
+    } catch (error) { Alert.alert('Não foi possível atualizar', error?.message || 'Tente novamente.'); }
+    finally { setBusinessSaving(false); }
   }
 
   async function saveBusinessAddress() {
@@ -6172,6 +6242,17 @@ async function handleLogoPress() {
       {header(selectedBusiness?.name || 'Gestão do negócio', 'Configure seu espaço comercial')}
       <View style={styles.banner}><Text style={styles.bannerEyebrow}>PAINEL DO NEGÓCIO</Text><Text style={styles.bannerTitle}>{selectedBusiness?.name}</Text><Text style={styles.bannerText}>{selectedBusiness?.business_type || 'Empresa'} · {selectedBusiness?.city || ''}/{selectedBusiness?.state || ''} · Cadastro {selectedBusiness?.status || 'pendente'}</Text></View>
 
+      {businessSectionTitle('🏷️ Identidade visual', 'Adicione a logomarca que aparecerá na página de agendamento.')}
+      <View style={{ alignItems: 'center', marginBottom: 12 }}>
+        {selectedBusiness?.logo_url ? <Image source={{ uri: selectedBusiness.logo_url }} style={{ width: 104, height: 104, borderRadius: 52, backgroundColor: C.card }} /> : <View style={{ width: 104, height: 104, borderRadius: 52, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 38 }}>🏢</Text></View>}
+        <Pressable disabled={businessLogoBusy} style={styles.primaryButton} onPress={pickBusinessLogo}><Text style={styles.primaryButtonText}>{businessLogoBusy ? 'Enviando logomarca...' : selectedBusiness?.logo_url ? 'Alterar logomarca' : 'Adicionar logomarca'}</Text></Pressable>
+      </View>
+      {businessSectionTitle('🔗 Link de agendamento online', 'Compartilhe este endereço no WhatsApp, Instagram ou onde preferir.')}
+      <View style={styles.groupCard}><Text selectable style={{ color: C.green, flex: 1, fontSize: 13 }}>{businessBookingUrl() || 'Gerando link...'}</Text></View>
+      <Pressable style={styles.primaryButton} onPress={shareBusinessBookingLink}><Text style={styles.primaryButtonText}>Compartilhar link pelo WhatsApp</Text></Pressable>
+      <View style={styles.notice}><Text style={styles.noticeText}>{selectedBusiness?.status === 'active' ? (selectedBusiness?.booking_enabled ? 'Agendamento online está ativo.' : 'O link está criado. Ative o recebimento de agendamentos quando estiver pronto.') : 'O link já está criado, mas só aceitará reservas quando o cadastro do negócio estiver ativo.'}</Text></View>
+      {selectedBusiness?.status === 'active' && <Pressable disabled={businessSaving} style={styles.secondaryButton} onPress={toggleBusinessOnlineBooking}><Text style={styles.secondaryButtonText}>{selectedBusiness?.booking_enabled ? 'Pausar agendamentos online' : 'Ativar agendamentos online'}</Text></Pressable>}
+
       {businessSectionTitle('📍 Endereço e contato', 'Complete os dados para seus clientes encontrarem o estabelecimento.')}
       {businessInput('Rua / Avenida',businessAddressForm.street_address,v=>field('street_address',v),'Ex.: Avenida Brasil')}
       {businessInput('Número / complemento',businessAddressForm.address_number,v=>field('address_number',v),'Ex.: 123, sala 2')}
@@ -6230,6 +6311,7 @@ async function handleLogoPress() {
   function renderBusinessCreated() { return renderBusinessDashboard(); }
 
   function renderContent() {
+    if (publicBookingSlug) return <BusinessBooking slug={publicBookingSlug} />;
     if (page === 'businessHub') return renderBusinessHub();
     if (page === 'businessRegister') return renderBusinessRegistration();
     if (page === 'businessCreated') return renderBusinessCreated();
@@ -6268,7 +6350,7 @@ async function handleLogoPress() {
   }
 
   // TELA DE CARREGAMENTO
-  if (authLoading) {
+  if (authLoading && !publicBookingSlug) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', alignItems: 'center' }}>
         <StatusBar barStyle="light-content" />
