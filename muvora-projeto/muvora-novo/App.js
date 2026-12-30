@@ -952,6 +952,7 @@ async function handleLogout() {
   const [myBusinesses, setMyBusinesses] = useState([]);
   const [selectedBusiness, setSelectedBusiness] = useState(null);
   const [businessSaving, setBusinessSaving] = useState(false);
+  const [businessHoursFeedback, setBusinessHoursFeedback] = useState('');
   const [isGettingBusinessLocation, setIsGettingBusinessLocation] = useState(false);
   const [businessForm, setBusinessForm] = useState({
     business_type: 'Barbearia', name: '', contact_phone: '',
@@ -6353,8 +6354,16 @@ async function handleLogoPress() {
   }
 
   async function saveBusinessHours() {
+    setBusinessHoursFeedback('');
+    if (!selectedBusiness?.id) {
+      setBusinessHoursFeedback('Não foi possível identificar o estabelecimento. Feche e abra novamente a área do negócio.');
+      return;
+    }
     const invalid = businessHoursDraft.find(day => !day.is_day_off && (!day.opens_at || !day.closes_at || day.opens_at >= day.closes_at));
-    if (invalid) { Alert.alert('Horário inválido', 'Confira os horários de ' + invalid.label + '.'); return; }
+    if (invalid) {
+      setBusinessHoursFeedback('Confira os horários de ' + invalid.label + ': o fechamento precisa ser depois da abertura.');
+      return;
+    }
     try {
       setBusinessSaving(true);
       const { error: deleteError } = await supabase.from('business_working_hours').delete()
@@ -6370,10 +6379,14 @@ async function handleLogoPress() {
       }));
       const { data, error } = await supabase.from('business_working_hours').insert(rows).select('*');
       if (error) throw error;
-      setBusinessHours(data || []);
-      Alert.alert('Horários salvos', 'A programação semanal foi atualizada.');
-    } catch (error) { Alert.alert('Erro ao salvar horários', error.message || 'Tente novamente.'); }
-    finally { setBusinessSaving(false); }
+      if (!data || data.length !== 7) throw new Error('O banco não confirmou os 7 dias da semana. Tente novamente.');
+      setBusinessHours(data);
+      setBusinessHoursFeedback('✓ Horários da semana salvos com sucesso!');
+    } catch (error) {
+      setBusinessHoursFeedback('Não foi possível salvar: ' + (error?.message || 'Erro inesperado. Tente novamente.'));
+    } finally {
+      setBusinessSaving(false);
+    }
   }
 
   async function saveBusinessException() {
@@ -6489,7 +6502,8 @@ async function handleLogoPress() {
         {!day.is_day_off&&<View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}>{businessInput('Abre',day.opens_at,v=>updateBusinessHour(day.weekday,'opens_at',v),'09:00')}</View><View style={{flex:1}}>{businessInput('Fecha',day.closes_at,v=>updateBusinessHour(day.weekday,'closes_at',v),'18:00')}</View></View>}
         {!day.is_day_off&&<View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}>{businessInput('Início intervalo',day.break_starts_at,v=>updateBusinessHour(day.weekday,'break_starts_at',v),'12:00')}</View><View style={{flex:1}}>{businessInput('Fim intervalo',day.break_ends_at,v=>updateBusinessHour(day.weekday,'break_ends_at',v),'13:00')}</View></View>}
       </View>)}
-      <Pressable disabled={businessSaving} style={styles.primaryButton} onPress={saveBusinessHours}><Text style={styles.primaryButtonText}>Salvar horários da semana</Text></Pressable>
+      <Pressable disabled={businessSaving} style={[styles.primaryButton,{opacity:businessSaving?0.65:1}]} onPress={saveBusinessHours}><Text style={styles.primaryButtonText}>{businessSaving?'Salvando horários...':'Salvar horários da semana'}</Text></Pressable>
+      {!!businessHoursFeedback && <Text accessibilityRole="alert" style={{color:businessHoursFeedback.startsWith('✓')?C.green:'#FF9EAA',fontWeight:'800',marginTop:10,marginBottom:8}}>{businessHoursFeedback}</Text>}
 
       {businessSectionTitle('📆 Agendamentos recebidos', 'Reservas feitas pelos clientes diretamente pelo seu link.')}
       {businessAppointments.length ? businessAppointments.map(item => {
