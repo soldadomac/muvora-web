@@ -1099,28 +1099,20 @@ async function handleLogout() {
   }
 
   async function deleteMarketplaceListing(product) {
+    console.log('[MUVORA] Clique em excluir anúncio:', product?.id);
+
     if (!product?.id || !authUser?.id || String(product.userId) !== String(authUser.id)) {
-      const message = 'Você só pode excluir anúncios da sua conta.';
-      if (Platform.OS === 'web' && typeof globalThis.alert === 'function') globalThis.alert(message);
+      const message = 'Não foi possível identificar este anúncio como seu. Atualize a página e tente novamente.';
+      if (Platform.OS === 'web') globalThis.alert?.(message);
       else Alert.alert('Acesso não permitido', message);
       return;
     }
 
-    // Alert.alert não abre de forma confiável no navegador (Cloudflare Pages).
-    // No web usamos a confirmação nativa do navegador; no app nativo, o Alert.
-    const confirmed = Platform.OS === 'web'
-      ? (typeof globalThis.confirm === 'function' && globalThis.confirm('Excluir este anúncio? Esta ação não poderá ser desfeita.'))
-      : await new Promise(resolve => {
-          Alert.alert('Excluir anúncio?', 'Essa ação removerá o anúncio do Marketplace e não poderá ser desfeita.', [
-            { text: 'Cancelar', style: 'cancel', onPress: () => resolve(false) },
-            { text: 'Excluir', style: 'destructive', onPress: () => resolve(true) }
-          ]);
-        });
-
-    if (!confirmed) return;
-
+    // A exclusão é executada diretamente. Evita depender de confirm()/Alert,
+    // que podem não abrir em alguns navegadores móveis.
     try {
-      const { data, error } = await supabase.from('marketplace_listings')
+      const { data, error } = await supabase
+        .from('marketplace_listings')
         .delete()
         .eq('id', product.id)
         .eq('user_id', authUser.id)
@@ -1128,20 +1120,18 @@ async function handleLogout() {
 
       if (error) throw error;
       if (!data || data.length === 0) {
-        throw new Error('O banco não confirmou a exclusão. Verifique se este anúncio pertence à sua conta e tente novamente.');
+        throw new Error('O banco não confirmou a exclusão. Verifique sua conexão e tente novamente.');
       }
 
       setProducts(old => old.filter(item => String(item.id) !== String(product.id)));
       setPremiumListingIds(old => old.filter(id => String(id) !== String(product.id)));
-
-      const successMessage = 'O anúncio foi removido do Marketplace.';
-      if (Platform.OS === 'web' && typeof globalThis.alert === 'function') globalThis.alert(successMessage);
-      else Alert.alert('Anúncio excluído', successMessage);
+      if (Platform.OS === 'web') globalThis.alert?.('Anúncio excluído com sucesso.');
+      else Alert.alert('Anúncio excluído', 'O anúncio foi removido do Marketplace.');
     } catch (error) {
-      console.error('Erro ao excluir anúncio:', error);
-      const errorMessage = error?.message || 'Tente novamente.';
-      if (Platform.OS === 'web' && typeof globalThis.alert === 'function') globalThis.alert('Não foi possível excluir: ' + errorMessage);
-      else Alert.alert('Não foi possível excluir', errorMessage);
+      console.error('[MUVORA] Erro ao excluir anúncio:', error);
+      const message = error?.message || 'Ocorreu um erro inesperado.';
+      if (Platform.OS === 'web') globalThis.alert?.('Não foi possível excluir o anúncio: ' + message);
+      else Alert.alert('Não foi possível excluir', message);
     }
   }
 
