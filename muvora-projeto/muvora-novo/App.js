@@ -216,6 +216,103 @@ const propertyTypes = [
   'Imóveis comerciais', 'Kitnets', 'Fazendas'
 ];
 
+// Campos adicionais exibidos conforme a categoria e a subcategoria do anúncio.
+// Os valores são gravados no JSONB property_details, sem exigir novas colunas.
+function getMarketplaceDetailFields(category, subcategory) {
+  const common = [
+    { key: 'brand', label: 'Marca', placeholder: 'Ex.: Apple, Samsung, LG' },
+    { key: 'model', label: 'Modelo', placeholder: 'Informe o modelo' },
+    { key: 'defectType', label: 'Defeitos ou problemas', placeholder: 'Descreva os defeitos. Se não houver, deixe em branco.', multiline: true },
+    { key: 'accessories', label: 'Acessórios inclusos', placeholder: 'Ex.: carregador, caixa, controle' }
+  ];
+  if (category === 'Eletrônicos') {
+    if (subcategory === 'Celulares') return [
+      ...common.slice(0, 2),
+      { key: 'batteryHealth', label: 'Saúde da bateria (%)', placeholder: 'Ex.: 87', numeric: true },
+      { key: 'storage', label: 'Armazenamento', placeholder: 'Ex.: 128 GB' },
+      { key: 'screenCondition', label: 'Condição da tela', placeholder: 'Ex.: sem riscos, trincada, com manchas' },
+      { key: 'bodyCondition', label: 'Condição da carcaça', placeholder: 'Ex.: conservada, com marcas de uso' },
+      common[2], common[3],
+      { key: 'warranty', label: 'Garantia', placeholder: 'Ex.: 3 meses, sem garantia' }
+    ];
+    if (['Notebooks', 'Computadores', 'Tablets'].includes(subcategory)) return [
+      ...common.slice(0, 2),
+      { key: 'processor', label: 'Processador', placeholder: 'Ex.: Intel Core i5' },
+      { key: 'memory', label: 'Memória RAM', placeholder: 'Ex.: 16 GB' },
+      { key: 'storage', label: 'Armazenamento', placeholder: 'Ex.: SSD 512 GB' },
+      { key: 'batteryHealth', label: 'Estado da bateria', placeholder: 'Ex.: dura aproximadamente 4 horas' },
+      common[2], common[3]
+    ];
+    return [...common.slice(0, 2),
+      { key: 'sizeOrCapacity', label: 'Tamanho ou capacidade', placeholder: 'Informe o tamanho/capacidade' },
+      { key: 'voltage', label: 'Voltagem', placeholder: 'Ex.: 110 V, 220 V, bivolt' },
+      common[2], common[3]
+    ];
+  }
+  if (category === 'Casa e móveis') return [
+    { key: 'material', label: 'Material', placeholder: 'Ex.: madeira, MDF, couro' },
+    { key: 'dimensions', label: 'Dimensões', placeholder: 'Ex.: 2,00 m x 0,90 m' },
+    { key: 'color', label: 'Cor', placeholder: 'Informe a cor' },
+    { key: 'capacity', label: 'Capacidade / quantidade de lugares', placeholder: 'Ex.: 3 lugares, 6 pessoas' },
+    common[2], common[3]
+  ];
+  if (category === 'Moda e acessórios') return [
+    { key: 'size', label: 'Tamanho', placeholder: 'Ex.: M, G, 40, 42' },
+    { key: 'brand', label: 'Marca', placeholder: 'Informe a marca' },
+    { key: 'color', label: 'Cor', placeholder: 'Informe a cor' },
+    { key: 'material', label: 'Material', placeholder: 'Informe o material' },
+    { key: 'defectType', label: 'Defeitos ou sinais de uso', placeholder: 'Descreva, se houver.', multiline: true }
+  ];
+  if (category === 'Veículos e peças') return [
+    ...common.slice(0, 2),
+    { key: 'year', label: 'Ano', placeholder: 'Ex.: 2022', numeric: true },
+    { key: 'mileage', label: 'Quilometragem', placeholder: 'Ex.: 45.000 km' },
+    { key: 'fuel', label: 'Combustível', placeholder: 'Ex.: Flex, gasolina, diesel' },
+    { key: 'transmission', label: 'Câmbio', placeholder: 'Ex.: manual, automático' },
+    { key: 'engine', label: 'Motor', placeholder: 'Ex.: 1.0, 2.0' },
+    { key: 'documentation', label: 'Documentação', placeholder: 'Ex.: em dia, possui débitos' },
+    common[2]
+  ];
+  if (category === 'Esportes e lazer') return [
+    { key: 'brand', label: 'Marca', placeholder: 'Informe a marca' },
+    { key: 'size', label: 'Tamanho', placeholder: 'Informe o tamanho' },
+    { key: 'material', label: 'Material', placeholder: 'Informe o material' },
+    { key: 'usageTime', label: 'Tempo de uso', placeholder: 'Ex.: 6 meses' },
+    common[2], common[3]
+  ];
+  if (category === 'Beleza e cuidados') return [
+    { key: 'brand', label: 'Marca', placeholder: 'Informe a marca' },
+    { key: 'volume', label: 'Volume / quantidade', placeholder: 'Ex.: 100 ml' },
+    { key: 'expiryDate', label: 'Validade', placeholder: 'Ex.: 10/2027' },
+    { key: 'sealed', label: 'Produto lacrado?', placeholder: 'Ex.: sim ou não' }
+  ];
+  if (category === 'Bebês e crianças') return [
+    { key: 'ageRange', label: 'Idade indicada', placeholder: 'Ex.: 0 a 6 meses' },
+    { key: 'size', label: 'Tamanho', placeholder: 'Informe o tamanho' },
+    { key: 'material', label: 'Material', placeholder: 'Informe o material' },
+    { key: 'dimensions', label: 'Dimensões', placeholder: 'Informe as medidas' },
+    common[2]
+  ];
+  if (category === 'Agro e ferramentas') return [
+    ...common.slice(0, 2),
+    { key: 'year', label: 'Ano de fabricação', placeholder: 'Ex.: 2021', numeric: true },
+    { key: 'hoursUsed', label: 'Horas de uso', placeholder: 'Ex.: 850 horas' },
+    { key: 'capacity', label: 'Capacidade', placeholder: 'Informe a capacidade' },
+    common[2], common[3]
+  ];
+  if (category === 'Pets') return [
+    { key: 'species', label: 'Espécie', placeholder: 'Ex.: cão, gato' },
+    { key: 'breed', label: 'Raça', placeholder: 'Informe a raça' },
+    { key: 'age', label: 'Idade', placeholder: 'Ex.: 2 anos' },
+    { key: 'otherInfo', label: 'Informações importantes', placeholder: 'Descreva características e cuidados relevantes.', multiline: true }
+  ];
+  return [
+    ...common.slice(0, 2),
+    { key: 'dimensions', label: 'Dimensões / especificações', placeholder: 'Informe medidas ou especificações' },
+    common[2], common[3]
+  ];
+}
+
 const initialProducts = [
   {
     id: 1, title: 'Smartphone', category: 'Eletrônicos',
@@ -760,6 +857,7 @@ async function handleLogout() {
             landArea: details.landArea ?? '',
             condominium: details.condominium || '',
             iptu: details.iptu || '',
+            productDetails: details.productDetails || {},
             address: {
               street: row.street || '',
               number: row.number || '',
@@ -832,6 +930,7 @@ async function handleLogout() {
   const [propertyAreaLand, setPropertyAreaLand] = useState('');
   const [propertyCondominium, setPropertyCondominium] = useState('');
   const [propertyIptu, setPropertyIptu] = useState('');
+  const [productDetails, setProductDetails] = useState({});
 
   const [sellerWhatsApp, setSellerWhatsApp] = useState('');
 
@@ -1228,6 +1327,7 @@ async function handleLogout() {
     setPropertyAreaLand(String(product.landArea ?? ''));
     setPropertyCondominium(product.condominium || '');
     setPropertyIptu(product.iptu || '');
+    setProductDetails(product.productDetails || {});
     setPage('publish');
   }
 
@@ -1237,6 +1337,7 @@ async function handleLogout() {
     setNewTitle('');
     setNewDescription('');
     setNewPrice('');
+    setProductDetails({});
     setPage('myAds');
   }
 
@@ -1293,6 +1394,7 @@ async function handleLogout() {
     setSelectedCategory(category);
     const found = marketplaceCategories.find(item => item.name === category);
     setSelectedSubcategory(found?.subcategories?.[0] || '');
+    setProductDetails({});
 
     if (category === 'Imóveis') {
       setPropertyPurpose('Venda');
@@ -1601,6 +1703,7 @@ async function handleLogoPress() {
       landArea: isProperty ? propertyAreaLand.trim() : '',
       condominium: isProperty ? propertyCondominium.trim() : '',
       iptu: isProperty ? propertyIptu.trim() : '',
+      productDetails: isProperty ? {} : productDetails,
 
       address: {
         street: addressStreet.trim(),
@@ -1702,7 +1805,8 @@ async function handleLogoPress() {
           propertyPurpose: newProduct.propertyPurpose || '', bedrooms: newProduct.bedrooms ?? null,
           bathrooms: newProduct.bathrooms ?? null, parkingSpaces: newProduct.parkingSpaces ?? null,
           area: newProduct.area ?? null, landArea: newProduct.landArea ?? null,
-          condominium: newProduct.condominium || '', iptu: newProduct.iptu || ''
+          condominium: newProduct.condominium || '', iptu: newProduct.iptu || '',
+          productDetails: newProduct.productDetails || {}
         }
       };
       let savedListing;
@@ -1831,6 +1935,7 @@ async function handleLogoPress() {
     setNewPrice('');
     setProductImages([]);
     setProductCondition('Novo');
+    setProductDetails({});
     setProductLocation('');
     setSellerWhatsApp('');
 
@@ -2867,6 +2972,20 @@ async function handleLogoPress() {
               <Text style={styles.infoText}>Localização: {publicLocation || 'Não informada'}</Text>
               <Text style={styles.infoText}>Tipo de vendedor: {selectedProduct.type}</Text>
             </View>
+            {Object.entries(selectedProduct.productDetails || {}).filter(([, value]) => String(value ?? '').trim()).length > 0 && (
+              <>
+                <Text style={styles.sectionTitle}>Detalhes específicos</Text>
+                <View style={styles.infoBox}>
+                  {getMarketplaceDetailFields(selectedProduct.category, selectedProduct.subcategory)
+                    .filter(field => String(selectedProduct.productDetails?.[field.key] ?? '').trim())
+                    .map(field => (
+                      <Text key={field.key} style={styles.infoText}>
+                        {field.label}: {selectedProduct.productDetails[field.key]}
+                      </Text>
+                    ))}
+                </View>
+              </>
+            )}
           </>
         )}
 
@@ -3150,6 +3269,22 @@ async function handleLogoPress() {
                 </Pressable>
               ))}
             </View>
+            <Text style={styles.sectionTitle}>Detalhes específicos do produto</Text>
+            <Text style={styles.subtitle}>Os campos mudam conforme a categoria. Preencha os detalhes que ajudam o comprador a conhecer melhor o item.</Text>
+            {getMarketplaceDetailFields(selectedCategory, selectedSubcategory).map(field => (
+              <React.Fragment key={field.key}>
+                <Text style={styles.fieldLabel}>{field.label}</Text>
+                <TextInput
+                  style={[styles.input, field.multiline && styles.multiline]}
+                  placeholder={field.placeholder}
+                  placeholderTextColor="#82909B"
+                  value={String(productDetails[field.key] ?? '')}
+                  onChangeText={value => setProductDetails(old => ({ ...old, [field.key]: value }))}
+                  keyboardType={field.numeric ? 'numeric' : 'default'}
+                  multiline={Boolean(field.multiline)}
+                />
+              </React.Fragment>
+            ))}
           </>
         )}
 
