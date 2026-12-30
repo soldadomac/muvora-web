@@ -1089,102 +1089,150 @@ async function handleLogout() {
   }, [ads.length]);
 
   async function getRealLocation() {
+    setIsGettingLocation(true);
     try {
-      setIsGettingLocation(true);
       const permission = await Location.requestForegroundPermissionsAsync();
-
       if (permission.status !== 'granted') {
         Alert.alert(
           'Permissão necessária',
-          'Permita o acesso à localização do aparelho para preencher o endereço automaticamente. Você também pode digitar todos os campos manualmente.'
+          'Autorize a localização no navegador ou aparelho para preencher o endereço automaticamente.'
         );
         return;
       }
 
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-        // No Android, permite solicitar o modo de localização aprimorada (GPS + Wi-Fi + rede).
-        mayShowUserSettingsDialog: true
-      });
+      let position = null;
+      try {
+        position = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+          mayShowUserSettingsDialog: true
+        });
+      } catch (highAccuracyError) {
+        // Segunda tentativa: GPS com precisão equilibrada, útil quando o sinal está fraco.
+        position = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+          mayShowUserSettingsDialog: true
+        });
+      }
 
       const coords = {
         latitude: position.coords.latitude,
         longitude: position.coords.longitude
       };
-
       setProductCoordinates(coords);
 
+      const normalizePlace = (address = {}) => ({
+        street: address.street || address.road || address.pedestrian || address.residential || address.name || '',
+        streetNumber: address.streetNumber || address.house_number || address.housenumber || '',
+        postalCode: address.postalCode || address.postcode || '',
+        district: address.district || address.neighbourhood || address.neighborhood || address.suburb || address.quarter || address.locality || '',
+        city: address.city || address.town || address.village || address.municipality || address.county || address.subregion || '',
+        region: address.region || address.state || address.state_district || '',
+        formattedAddress: address.formattedAddress || address.display_name || ''
+      });
+
       let place = null;
-      let formattedAddressFromProvider = '';
 
-      if (Platform.OS === 'web') {
-        // expo-location não oferece reverse geocoding no navegador (Web).
-        // No site publicado, consultar Photon/OSM para converter as coordenadas em endereço.
-        const reverseUrl = new URL('https://photon.komoot.io/reverse');
-        reverseUrl.searchParams.set('lat', String(coords.latitude));
-        reverseUrl.searchParams.set('lon', String(coords.longitude));
-        reverseUrl.searchParams.set('lang', 'pt');
-
-        const response = await fetch(reverseUrl.toString());
-        if (!response.ok) {
-          throw new Error(`O serviço de endereços respondeu com erro (${response.status}).`);
+      // Primeiro tenta o serviço nativo do aparelho. Se vier vazio ou incompleto,
+      // usa provedores online como alternativa tanto no Android quanto no navegador.
+      try {
+        const nativePlaces = await Location.reverseGeocodeAsync(coords);
+        if (nativePlaces?.[0]) {
+          const candidate = normalizePlace(nativePlaces[0]);
+          if (candidate.street || candidate.city || candidate.district) place = candidate;
         }
-
-        const result = await response.json();
-        const properties = result?.features?.[0]?.properties;
-        if (properties) {
-          place = {
-            street: properties.street || properties.name || '',
-            streetNumber: properties.housenumber || '',
-            postalCode: properties.postcode || '',
-            district: properties.district || properties.suburb || properties.locality || '',
-            city: properties.city || properties.town || properties.village || properties.county || '',
-            region: properties.state || ''
-          };
-          formattedAddressFromProvider = [
-            properties.name,
-            properties.housenumber,
-            properties.street,
-            properties.district || properties.suburb,
-            properties.city || properties.town || properties.village,
-            properties.state,
-            properties.postcode,
-            properties.country
-          ].filter(Boolean).join(', ');
-        }
-      } else {
-        const places = await Location.reverseGeocodeAsync(coords);
-        place = places?.[0] || null;
+      } catch (nativeGeocodeError) {
+        // Continua para os provedores alternativos abaixo.
       }
 
-      if (!place) {
+      const hasUsefulAddress = value =>
+        Boolean(value && (value.street || value.city || value.district || value.postalCode));
+
+      if (!hasUsefulAddress(place) || !place.city || !place.region) {
+        const providers = [
+          async () => {
+            const url = new URL('https://photon.komoot.io/reverse');
+            url.searchParams.set('lat', String(coords.latitude));
+            url.searchParams.set('lon', String(coords.longitude));
+            url.searchParams.set('lang', 'pt');
+            const response = await fetch(url.toString());
+            if (!response.ok) throw new Error('Photon indisponível');
+            const data = await response.json();
+            const p = data?.features?.[0]?.properties;
+            if (!p) return null;
+            return normalizePlace({
+              street: p.street || p.name,
+              streetNumber: p.housenumber,
+              postalCode: p.postcode,
+              district: p.district || p.suburb || p.locality,
+              city: p.city || p.town || p.village || p.county,
+              region: p.state,
+              formattedAddress: [
+                p.name, p.housenumber, p.street, p.district || p.suburb,
+                p.city || p.town || p.village, p.state, p.postcode, p.country
+              ].filter(Boolean).join(', ')
+            });
+          },
+          async () => {
+            const url = new URL('https://nominatim.openstreetmap.org/reverse');
+            url.searchParams.set('format', 'jsonv2');
+            url.searchParams.set('lat', String(coords.latitude));
+            url.searchParams.set('lon', String(coords.longitude));
+            url.searchParams.set('addressdetails', '1');
+            url.searchParams.set('accept-language', 'pt-BR');
+            const response = await fetch(url.toString(), {
+              headers: { Accept: 'application/json' }
+            });
+            if (!response.ok) throw new Error('Nominatim indisponível');
+            const data = await response.json();
+            if (!data?.address) return null;
+            return normalizePlace({
+              ...data.address,
+              formattedAddress: data.display_name
+            });
+          }
+        ];
+
+        for (const getProviderPlace of providers) {
+          try {
+            const candidate = await getProviderPlace();
+            if (hasUsefulAddress(candidate)) {
+              if (!place) place = candidate;
+              else {
+                // Completa somente os campos ausentes, sem substituir dados já obtidos.
+                place = Object.fromEntries(
+                  Object.keys(candidate).map(key => [
+                    key, place[key] || candidate[key] || ''
+                  ])
+                );
+              }
+              if (place.street && place.city && place.region) break;
+            }
+          } catch (providerError) {
+            // Tenta o próximo serviço de mapas.
+          }
+        }
+      }
+
+      if (!hasUsefulAddress(place)) {
         Alert.alert(
           'Endereço não encontrado',
-          'O aparelho encontrou as coordenadas, mas o serviço de endereços não retornou um endereço. Preencha os campos manualmente.'
+          'As coordenadas foram localizadas, mas os serviços de mapas não conseguiram identificar o endereço. Confira se o GPS está ativado e tente novamente; você também pode preencher manualmente.'
         );
         return;
       }
 
-      // O Android também pode devolver o endereço completo em formattedAddress,
-      // mesmo quando rua, número ou CEP vêm separados como null.
-      const formattedAddress = String(place.formattedAddress || formattedAddressFromProvider || '').trim();
-      const formattedParts = formattedAddress
-        .split(',')
-        .map(part => part.trim())
-        .filter(Boolean);
-      const formattedNumber = formattedParts
-        .slice(1)
+      const formattedAddress = String(place.formattedAddress || '').trim();
+      const formattedParts = formattedAddress.split(',').map(part => part.trim()).filter(Boolean);
+      const formattedNumber = formattedParts.slice(1)
         .map(part => part.match(/^(\d+[A-Za-z]?)\b/)?.[1] || '')
         .find(Boolean) || '';
       const formattedZip = formattedAddress.match(/\b\d{5}-?\d{3}\b/)?.[0] || '';
 
-      // Não inventar dados: usar o endereço formatado apenas como fallback
-      // quando o provedor não preencher os campos estruturados.
-      const gpsStreet = String(place.street || place.name || formattedParts[0] || '').trim();
+      const gpsStreet = String(place.street || formattedParts[0] || '').trim();
       const gpsNumber = String(place.streetNumber || formattedNumber || '').trim();
       const gpsZip = String(place.postalCode || formattedZip || '').trim();
       const gpsNeighborhood = String(place.district || '').trim();
-      const gpsCity = String(place.city || place.subregion || '').trim();
+      const gpsCity = String(place.city || '').trim();
       const gpsState = String(place.region || '').trim();
 
       setAddressStreet(old => old.trim() ? old : gpsStreet);
@@ -1210,13 +1258,13 @@ async function handleLogout() {
         missingFields.length ? 'Localização parcial' : 'Localização encontrada',
         `${foundAddress || 'As coordenadas foram obtidas.'}` +
           (missingFields.length
-            ? `\n\nO serviço de mapas não retornou: ${missingFields.join(', ')}. Complete esses campos manualmente.`
-            : '\n\nConfira os dados antes de publicar.')
+            ? `\n\nO mapa não retornou: ${missingFields.join(', ')}. Complete apenas os campos que faltarem.`
+            : '\n\nEndereço preenchido. Confira os dados antes de publicar.')
       );
     } catch (error) {
       Alert.alert(
         'Erro de localização',
-        error?.message || 'Não foi possível obter sua localização.'
+        error?.message || 'Não foi possível obter sua localização. Verifique a permissão e se o GPS está ativado.'
       );
     } finally {
       setIsGettingLocation(false);
