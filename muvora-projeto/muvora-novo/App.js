@@ -22,6 +22,27 @@ function formatCurrencyInput(value) {
     style: 'currency', currency: 'BRL'
   }).format(Number(digits) / 100);
 }
+function base64ToUint8Array(base64) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const clean = String(base64 || '').replace(/[^A-Za-z0-9+/]/g, '');
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  const outputLength = Math.floor(clean.length * 3 / 4) - padding;
+  const bytes = new Uint8Array(Math.max(0, outputLength));
+  let buffer = 0;
+  let bits = 0;
+  let offset = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const value = alphabet.indexOf(clean[i]);
+    if (value < 0) continue;
+    buffer = (buffer << 6) | value;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      if (offset < bytes.length) bytes[offset++] = (buffer >> bits) & 0xff;
+    }
+  }
+  return bytes;
+}
 function normalizeWhatsApp(value) {
   let digits = String(value || '').replace(/\D/g, '');
   if (!digits) return '';
@@ -859,7 +880,8 @@ async function handleLogout() {
         mediaTypes: ['images'],
         allowsMultipleSelection: true,
         selectionLimit: 8,
-        quality: 0.85
+        quality: 0.85,
+        base64: true
       });
 
       if (result.canceled || !result.assets) return;
@@ -1157,27 +1179,32 @@ async function handleLogoPress() {
 
       for (let i = 0; i < (newProduct.images || []).length; i++) {
         const photo = newProduct.images[i];
-        const response = await fetch(photo.uri);
-
-        if (!response.ok) {
-          throw new Error('Não foi possível ler uma das fotos selecionadas.');
+        if (!photo.base64) {
+          throw new Error('Não foi possível preparar uma das fotos. Remova essa foto e selecione-a novamente.');
         }
 
-        const blob = await response.blob();
-        const originalPath = String(photo.uri || '').split('?')[0];
-        let extension = originalPath.split('.').pop().toLowerCase();
-
-        if (!['jpg', 'jpeg', 'png', 'webp'].includes(extension)) {
-          extension = 'jpg';
+        // Envia bytes decodificados, sem depender de Blob criado de uma URI local.
+        const imageBytes = base64ToUint8Array(photo.base64);
+        if (!imageBytes.length) {
+          throw new Error('Uma das fotos selecionadas está vazia ou em formato inválido.');
         }
 
-        const filePath = `${authUser.id}/${Date.now()}-${i}.${extension}`;
-        const contentType = blob.type || `image/${extension === 'jpg' ? 'jpeg' : extension}`;
+        const mimeType = String(photo.mimeType || 'image/jpeg').toLowerCase();
+        const mimeExtension = {
+          'image/jpeg': 'jpg',
+          'image/jpg': 'jpg',
+          'image/png': 'png',
+          'image/webp': 'webp',
+          'image/heic': 'heic',
+          'image/heif': 'heic'
+        };
+        const extension = mimeExtension[mimeType] || 'jpg';
+        const filePath = `${authUser.id}/${Date.now()}-${i}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
 
         const { error: uploadError } = await supabase.storage
           .from('muvora-listing-images')
-          .upload(filePath, blob, {
-            contentType,
+          .upload(filePath, imageBytes.buffer, {
+            contentType: mimeExtension[mimeType] ? mimeType : 'image/jpeg',
             upsert: false
           });
 
