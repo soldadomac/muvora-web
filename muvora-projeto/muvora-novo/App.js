@@ -945,7 +945,51 @@ async function handleLogout() {
   const [isGettingLocation, setIsGettingLocation] = useState(false);
   const [productCoordinates, setProductCoordinates] = useState(null);
 
+  const [businessPromotions, setBusinessPromotions] = useState([]);
+  const [promotionLoading, setPromotionLoading] = useState(false);
+  const [promotionSaving, setPromotionSaving] = useState(false);
+  const [promotionTitle, setPromotionTitle] = useState('');
+  const [promotionDescription, setPromotionDescription] = useState('');
+  const [promotionAdvertiser, setPromotionAdvertiser] = useState('');
+  const [promotionCategory, setPromotionCategory] = useState('Alimentação');
+  const [promotionOriginalPrice, setPromotionOriginalPrice] = useState('');
+  const [promotionPrice, setPromotionPrice] = useState('');
+  const [promotionWhatsApp, setPromotionWhatsApp] = useState('');
+  const [promotionCity, setPromotionCity] = useState('');
+  const [promotionState, setPromotionState] = useState('RO');
+  const [promotionNeighborhood, setPromotionNeighborhood] = useState('');
+  const [promotionScope, setPromotionScope] = useState('city');
+  const [promotionRegion, setPromotionRegion] = useState('');
+  const [promotionDuration, setPromotionDuration] = useState(2);
+  const [promotionMedia, setPromotionMedia] = useState(null);
+  const [selectedBusinessPromotion, setSelectedBusinessPromotion] = useState(null);
+  const [offersCityFilter, setOffersCityFilter] = useState('');
+  const [offersCategoryFilter, setOffersCategoryFilter] = useState('Todas');
+
   const [ads, setAds] = useState(initialAds);
+
+  useEffect(() => {
+    if (!authUser?.id) return;
+    let active = true;
+    async function loadBusinessPromotions() {
+      setPromotionLoading(true);
+      try {
+        const { data, error } = await supabase
+          .from('business_promotions')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (error) throw error;
+        if (active) setBusinessPromotions(data || []);
+      } catch (error) {
+        console.log('Erro ao carregar MUVORA OFERTAS:', error.message);
+        if (active) setBusinessPromotions([]);
+      } finally {
+        if (active) setPromotionLoading(false);
+      }
+    }
+    loadBusinessPromotions();
+    return () => { active = false; };
+  }, [authUser?.id]);
   const [currentAd, setCurrentAd] = useState(0);
   const [adTitle, setAdTitle] = useState('');
   const [adDescription, setAdDescription] = useState('');
@@ -2416,6 +2460,390 @@ async function handleLogoPress() {
     );
   }
 
+
+  const promotionCategories = [
+    'Alimentação', 'Barbearias', 'Beleza e estética', 'Moda',
+    'Eletrônicos', 'Casa e decoração', 'Saúde e bem-estar',
+    'Serviços', 'Lazer e entretenimento', 'Outros'
+  ];
+
+  function promotionMoney(value) {
+    return Number(value || 0).toLocaleString('pt-BR', {
+      style: 'currency', currency: 'BRL'
+    });
+  }
+
+  async function pickPromotionMedia() {
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Permissão necessária', 'Permita o acesso à galeria para selecionar uma foto ou vídeo.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images', 'videos'],
+        allowsEditing: false,
+        quality: 0.9,
+        videoMaxDuration: 60,
+        base64: true
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const asset = result.assets[0];
+      setPromotionMedia({
+        uri: asset.uri,
+        base64: asset.base64 || null,
+        mimeType: asset.mimeType || (asset.type === 'video' ? 'video/mp4' : 'image/jpeg'),
+        type: asset.type === 'video' || String(asset.mimeType || '').startsWith('video/') ? 'video' : 'image',
+        name: asset.fileName || 'Mídia da promoção'
+      });
+    } catch (error) {
+      Alert.alert('Erro', error?.message || 'Não foi possível abrir a galeria.');
+    }
+  }
+
+  function resetPromotionForm() {
+    setPromotionTitle('');
+    setPromotionDescription('');
+    setPromotionAdvertiser(profileData.full_name || authUser?.user_metadata?.full_name || '');
+    setPromotionCategory('Alimentação');
+    setPromotionOriginalPrice('');
+    setPromotionPrice('');
+    setPromotionWhatsApp(profileData.phone || '');
+    setPromotionCity('');
+    setPromotionState('RO');
+    setPromotionNeighborhood('');
+    setPromotionScope('city');
+    setPromotionRegion('');
+    setPromotionDuration(2);
+    setPromotionMedia(null);
+  }
+
+  async function publishBusinessPromotion() {
+    if (promotionSaving) return;
+    if (!authUser?.id) {
+      Alert.alert('Entre na sua conta', 'Faça login para anunciar uma promoção.');
+      return;
+    }
+    if (!promotionAdvertiser.trim() || !promotionTitle.trim() || !promotionDescription.trim()) {
+      Alert.alert('Informações obrigatórias', 'Informe o nome da empresa, o título e a descrição da promoção.');
+      return;
+    }
+    if (!promotionCity.trim() || !promotionState.trim()) {
+      Alert.alert('Localização necessária', 'Informe a cidade e o estado da promoção.');
+      return;
+    }
+    const phone = normalizeWhatsApp(promotionWhatsApp);
+    if (phone.length < 12 || phone.length > 13) {
+      Alert.alert('WhatsApp inválido', 'Informe o WhatsApp da empresa com DDD.');
+      return;
+    }
+    const originalValue = promotionOriginalPrice ? Number(String(promotionOriginalPrice).replace(/\D/g, '')) / 100 : null;
+    const promoValue = promotionPrice ? Number(String(promotionPrice).replace(/\D/g, '')) / 100 : null;
+    if ((originalValue && !promoValue) || (!originalValue && promoValue) ||
+        (originalValue && promoValue && originalValue <= promoValue)) {
+      Alert.alert('Confira os preços', 'Preencha os dois preços e garanta que o preço promocional seja menor que o original.');
+      return;
+    }
+    if (promotionScope === 'region' && !promotionRegion.trim()) {
+      Alert.alert('Região necessária', 'Informe o bairro ou região onde a promoção será válida.');
+      return;
+    }
+    if (!promotionMedia) {
+      Alert.alert('Adicione uma mídia', 'Selecione uma foto ou vídeo para divulgar sua promoção.');
+      return;
+    }
+
+    setPromotionSaving(true);
+    try {
+      const media = promotionMedia;
+      const mimeType = String(media.mimeType || (media.type === 'video' ? 'video/mp4' : 'image/jpeg')).toLowerCase();
+      const extension = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' :
+        mimeType.includes('quicktime') ? 'mov' : mimeType.startsWith('video/') ? 'mp4' : 'jpg';
+      const filePath = `${authUser.id}/offers/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
+      let bytes;
+      if (media.base64) {
+        bytes = base64ToUint8Array(media.base64).buffer;
+      } else {
+        const response = await fetch(media.uri);
+        if (!response.ok) throw new Error('Não foi possível ler o vídeo selecionado.');
+        bytes = await response.arrayBuffer();
+      }
+      if (!bytes || !bytes.byteLength) throw new Error('A mídia selecionada está vazia. Escolha outro arquivo.');
+      const { error: uploadError } = await supabase.storage
+        .from('muvora-promotion-media')
+        .upload(filePath, bytes, {
+          contentType: mimeType,
+          upsert: false
+        });
+      if (uploadError) throw uploadError;
+      const { data: publicData } = supabase.storage
+        .from('muvora-promotion-media').getPublicUrl(filePath);
+      const startsAt = new Date();
+      const endsAt = new Date(startsAt.getTime() + promotionDuration * 24 * 60 * 60 * 1000);
+      const payload = {
+        owner_id: authUser.id,
+        advertiser_name: promotionAdvertiser.trim(),
+        title: promotionTitle.trim(),
+        description: promotionDescription.trim(),
+        category: promotionCategory,
+        original_price: originalValue,
+        promotional_price: promoValue,
+        media_url: publicData.publicUrl,
+        media_type: media.type,
+        whatsapp: phone,
+        city: promotionCity.trim(),
+        state: promotionState.trim().toUpperCase(),
+        neighborhood: promotionNeighborhood.trim() || null,
+        targeting_scope: promotionScope,
+        target_region: promotionScope === 'region' ? promotionRegion.trim() : null,
+        duration_days: promotionDuration,
+        starts_at: startsAt.toISOString(),
+        ends_at: endsAt.toISOString(),
+        status: 'active',
+        payment_status: 'demo',
+        is_demo: true
+      };
+      const { data, error } = await supabase
+        .from('business_promotions')
+        .insert(payload)
+        .select()
+        .single();
+      if (error) throw error;
+      setBusinessPromotions(old => [data, ...old]);
+      setSelectedBusinessPromotion(data);
+      setPage('offerDetail');
+      resetPromotionForm();
+      Alert.alert('Promoção publicada!', 'Sua oferta já está visível na MUVORA em modo demonstrativo. Nenhuma cobrança foi realizada.');
+    } catch (error) {
+      Alert.alert('Não foi possível publicar', error?.message || 'Tente novamente.');
+    } finally {
+      setPromotionSaving(false);
+    }
+  }
+
+  function openBusinessPromotion(offer) {
+    setSelectedBusinessPromotion(offer);
+    setPage('offerDetail');
+  }
+
+  async function changeBusinessPromotionStatus(offer, status) {
+    try {
+      const { data, error } = await supabase
+        .from('business_promotions')
+        .update({ status, updated_at: new Date().toISOString() })
+        .eq('id', offer.id)
+        .eq('owner_id', authUser.id)
+        .select()
+        .single();
+      if (error) throw error;
+      setBusinessPromotions(old => old.map(item => item.id === data.id ? data : item));
+      if (selectedBusinessPromotion?.id === data.id) setSelectedBusinessPromotion(data);
+      Alert.alert('Promoção atualizada', status === 'paused' ? 'A promoção foi pausada.' : 'A promoção foi reativada.');
+    } catch (error) {
+      Alert.alert('Erro ao atualizar', error?.message || 'Tente novamente.');
+    }
+  }
+
+  function renderBusinessPromotionCard(offer) {
+    const expired = new Date(offer.ends_at).getTime() <= Date.now();
+    const remainingDays = Math.max(0, Math.ceil((new Date(offer.ends_at).getTime() - Date.now()) / 86400000));
+    const discount = offer.original_price && offer.promotional_price
+      ? Math.round((1 - Number(offer.promotional_price) / Number(offer.original_price)) * 100)
+      : null;
+    return (
+      <Pressable
+        key={offer.id}
+        onPress={() => openBusinessPromotion(offer)}
+        style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 15, overflow: 'hidden', marginBottom: 12 }}
+      >
+        {offer.media_url ? (
+          offer.media_type === 'video'
+            ? <AdVideoPreview uri={offer.media_url} style={{ width: '100%', height: 170 }} />
+            : <Image source={{ uri: offer.media_url }} style={{ width: '100%', height: 170, resizeMode: 'cover' }} />
+        ) : null}
+        <View style={{ padding: 13 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={{ color: C.green, fontSize: 11, fontWeight: '900' }}>{offer.category?.toUpperCase()}</Text>
+            {discount ? <Text style={{ color: C.gold, fontWeight: '900' }}>{discount}% OFF</Text> : null}
+          </View>
+          <Text style={{ color: C.white, fontSize: 17, fontWeight: '900', marginTop: 5 }}>{offer.title}</Text>
+          <Text style={{ color: C.muted, fontSize: 12, marginTop: 3 }}>{offer.advertiser_name} · {offer.city}/{offer.state}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 8 }}>
+            {offer.original_price ? <Text style={{ color: C.muted, fontSize: 13, textDecorationLine: 'line-through' }}>{promotionMoney(offer.original_price)}</Text> : null}
+            {offer.promotional_price ? <Text style={{ color: C.green, fontSize: 21, fontWeight: '900' }}>{promotionMoney(offer.promotional_price)}</Text> : null}
+          </View>
+          <Text style={{ color: expired ? '#F28B82' : C.muted, fontSize: 11, marginTop: 6 }}>
+            {expired ? 'Promoção encerrada' : offer.status === 'paused' ? 'Promoção pausada' : remainingDays === 0 ? 'Encerra em menos de 24 horas' : `${remainingDays} dia(s) restante(s)`}
+          </Text>
+        </View>
+      </Pressable>
+    );
+  }
+
+  function renderBusinessOffers() {
+    const now = Date.now();
+    const publicOffers = businessPromotions.filter(offer =>
+      offer.status === 'active' && new Date(offer.starts_at).getTime() <= now &&
+      new Date(offer.ends_at).getTime() > now &&
+      (!offersCityFilter.trim() || offer.city.toLowerCase().includes(offersCityFilter.trim().toLowerCase())) &&
+      (offersCategoryFilter === 'Todas' || offer.category === offersCategoryFilter)
+    );
+    return (
+      <>
+        {header('MUVORA OFERTAS', 'Descontos e promoções perto de você')}
+        <View style={{ backgroundColor: C.darkGreen, padding: 16, borderRadius: 15, marginBottom: 15 }}>
+          <Text style={{ color: C.green, fontWeight: '900', fontSize: 12 }}>OPORTUNIDADES POR TEMPO LIMITADO</Text>
+          <Text style={{ color: C.white, fontSize: 20, fontWeight: '900', marginTop: 5 }}>Boas ofertas, na hora certa.</Text>
+          <Text style={{ color: '#D0E6E2', fontSize: 13, marginTop: 5 }}>Encontre promoções de empresas da sua cidade ou região.</Text>
+        </View>
+        <Pressable style={styles.primaryButton} onPress={() => { resetPromotionForm(); setPage('offerPublish'); }}>
+          <Text style={styles.primaryButtonText}>＋ Anunciar uma promoção</Text>
+        </Pressable>
+        <Pressable style={styles.secondaryButton} onPress={() => setPage('myOffers')}>
+          <Text style={styles.secondaryButtonText}>Minhas promoções</Text>
+        </Pressable>
+        <TextInput style={styles.input} placeholder="Filtrar por cidade" placeholderTextColor="#82909B" value={offersCityFilter} onChangeText={setOffersCityFilter} />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 10 }}>
+          {['Todas', ...promotionCategories].map(category => (
+            <Pressable key={category} onPress={() => setOffersCategoryFilter(category)} style={[styles.chip, offersCategoryFilter === category && styles.chipSelected]}>
+              <Text style={styles.chipText}>{category}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+        <Text style={styles.sectionTitle}>{publicOffers.length} promoção(ões) ativa(s)</Text>
+        {promotionLoading ? <Text style={styles.empty}>Carregando promoções...</Text> : null}
+        {!promotionLoading && publicOffers.length === 0 ? (
+          <View style={styles.emptyCategory}>
+            <Text style={styles.emptyCategoryIcon}>🏷️</Text>
+            <Text style={styles.emptyCategoryTitle}>Ainda não há promoções por aqui</Text>
+            <Text style={styles.emptyCategoryText}>Quando empresas publicarem ofertas para esta cidade, elas aparecerão nesta área.</Text>
+          </View>
+        ) : publicOffers.map(renderBusinessPromotionCard)}
+      </>
+    );
+  }
+
+  function renderPromotionPublish() {
+    return (
+      <>
+        {header('Anunciar promoção', 'Divulgue uma oferta da sua empresa')}
+        <Pressable onPress={() => setPage('offers')}><Text style={styles.back}>← Voltar para MUVORA OFERTAS</Text></Pressable>
+        <Text style={styles.fieldLabel}>Nome da empresa</Text>
+        <TextInput style={styles.input} placeholder="Ex.: Barbearia do João" placeholderTextColor="#82909B" value={promotionAdvertiser} onChangeText={setPromotionAdvertiser} />
+        <Text style={styles.fieldLabel}>Título da promoção</Text>
+        <TextInput style={styles.input} placeholder="Ex.: Corte masculino com desconto" placeholderTextColor="#82909B" value={promotionTitle} onChangeText={setPromotionTitle} />
+        <Text style={styles.fieldLabel}>Descrição da oferta</Text>
+        <TextInput style={[styles.input, styles.multiline]} placeholder="Explique as condições da promoção..." placeholderTextColor="#82909B" value={promotionDescription} onChangeText={setPromotionDescription} multiline />
+        <Text style={styles.fieldLabel}>Categoria</Text>
+        <View style={styles.chips}>
+          {promotionCategories.map(category => (
+            <Pressable key={category} onPress={() => setPromotionCategory(category)} style={[styles.chip, promotionCategory === category && styles.chipSelected]}>
+              <Text style={styles.chipText}>{category}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={styles.fieldLabel}>Preço normal (opcional)</Text>
+        <TextInput style={styles.input} placeholder="R$ 35,00" placeholderTextColor="#82909B" keyboardType="decimal-pad" value={promotionOriginalPrice} onChangeText={value => setPromotionOriginalPrice(formatCurrencyInput(value))} />
+        <Text style={styles.fieldLabel}>Preço promocional (opcional)</Text>
+        <TextInput style={styles.input} placeholder="R$ 25,00" placeholderTextColor="#82909B" keyboardType="decimal-pad" value={promotionPrice} onChangeText={value => setPromotionPrice(formatCurrencyInput(value))} />
+        <Text style={styles.fieldLabel}>Foto ou vídeo da promoção</Text>
+        <Pressable style={styles.photoPicker} onPress={pickPromotionMedia}>
+          <Text style={styles.photoPickerIcon}>📷</Text>
+          <Text style={styles.photoPickerText}>Selecionar foto ou vídeo (até 60 segundos)</Text>
+          <Text style={styles.subtitle}>{promotionMedia?.name || 'Nenhuma mídia selecionada'}</Text>
+        </Pressable>
+        {promotionMedia?.uri ? (promotionMedia.type === 'video'
+          ? <AdVideoPreview uri={promotionMedia.uri} style={{ width: '100%', height: 190, borderRadius: 12 }} />
+          : <Image source={{ uri: promotionMedia.uri }} style={{ width: '100%', height: 190, borderRadius: 12, resizeMode: 'cover' }} />) : null}
+        <Text style={styles.fieldLabel}>WhatsApp da empresa</Text>
+        <TextInput style={styles.input} placeholder="(69) 99999-9999" placeholderTextColor="#82909B" keyboardType="phone-pad" value={promotionWhatsApp} onChangeText={setPromotionWhatsApp} />
+        <Text style={styles.fieldLabel}>Cidade</Text>
+        <TextInput style={styles.input} placeholder="Ex.: Porto Velho" placeholderTextColor="#82909B" value={promotionCity} onChangeText={setPromotionCity} />
+        <Text style={styles.fieldLabel}>Estado</Text>
+        <TextInput style={styles.input} placeholder="Ex.: RO" placeholderTextColor="#82909B" value={promotionState} onChangeText={setPromotionState} autoCapitalize="characters" />
+        <Text style={styles.fieldLabel}>Alcance da promoção</Text>
+        <View style={styles.chips}>
+          <Pressable style={[styles.chip, promotionScope === 'city' && styles.chipSelected]} onPress={() => setPromotionScope('city')}><Text style={styles.chipText}>Cidade inteira</Text></Pressable>
+          <Pressable style={[styles.chip, promotionScope === 'region' && styles.chipSelected]} onPress={() => setPromotionScope('region')}><Text style={styles.chipText}>Região específica</Text></Pressable>
+        </View>
+        {promotionScope === 'region' ? <>
+          <Text style={styles.fieldLabel}>Bairro/região atendida</Text>
+          <TextInput style={styles.input} placeholder="Ex.: Centro, Zona Sul..." placeholderTextColor="#82909B" value={promotionRegion} onChangeText={setPromotionRegion} />
+        </> : null}
+        <Text style={styles.fieldLabel}>Bairro da empresa (opcional)</Text>
+        <TextInput style={styles.input} placeholder="Ex.: Centro" placeholderTextColor="#82909B" value={promotionNeighborhood} onChangeText={setPromotionNeighborhood} />
+        <Text style={styles.fieldLabel}>Tempo de divulgação</Text>
+        <View style={styles.chips}>
+          {[1, 2, 7, 15, 30].map(days => (
+            <Pressable key={days} style={[styles.chip, promotionDuration === days && styles.chipSelected]} onPress={() => setPromotionDuration(days)}>
+              <Text style={styles.chipText}>{days} {days === 1 ? 'dia' : 'dias'}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <View style={styles.notice}>
+          <Text style={styles.noticeText}>MODO DE DEMONSTRAÇÃO: a promoção será publicada imediatamente pelo período escolhido. Nenhuma cobrança será realizada nesta versão. Os preços dos planos e o pagamento real serão configurados depois.</Text>
+        </View>
+        <Pressable style={styles.primaryButton} disabled={promotionSaving} onPress={publishBusinessPromotion}>
+          <Text style={styles.primaryButtonText}>{promotionSaving ? 'Publicando promoção...' : 'Publicar promoção'}</Text>
+        </Pressable>
+      </>
+    );
+  }
+
+  function renderMyBusinessOffers() {
+    const mine = businessPromotions.filter(offer => String(offer.owner_id) === String(authUser?.id));
+    return (
+      <>
+        {header('Minhas promoções', 'Gerencie as ofertas da sua empresa')}
+        <Pressable style={styles.primaryButton} onPress={() => { resetPromotionForm(); setPage('offerPublish'); }}>
+          <Text style={styles.primaryButtonText}>＋ Criar nova promoção</Text>
+        </Pressable>
+        {mine.length === 0 ? <Text style={styles.empty}>Você ainda não publicou promoções.</Text> : mine.map(offer => (
+          <View key={offer.id} style={styles.myAdCard}>
+            {renderBusinessPromotionCard(offer)}
+            <Text style={styles.groupDescription}>Situação: {new Date(offer.ends_at).getTime() <= Date.now() ? 'Encerrada' : offer.status === 'paused' ? 'Pausada' : 'Ativa'}</Text>
+            {new Date(offer.ends_at).getTime() > Date.now() ? (
+              <Pressable style={styles.secondaryButton} onPress={() => changeBusinessPromotionStatus(offer, offer.status === 'paused' ? 'active' : 'paused')}>
+                <Text style={styles.secondaryButtonText}>{offer.status === 'paused' ? 'Reativar promoção' : 'Pausar promoção'}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ))}
+      </>
+    );
+  }
+
+  function renderBusinessPromotionDetail() {
+    const offer = selectedBusinessPromotion;
+    if (!offer) return renderBusinessOffers();
+    const expired = new Date(offer.ends_at).getTime() <= Date.now();
+    return (
+      <>
+        <Pressable onPress={() => setPage('offers')}><Text style={styles.back}>← Voltar para ofertas</Text></Pressable>
+        {offer.media_url ? (offer.media_type === 'video'
+          ? <AdVideoPreview uri={offer.media_url} style={{ width: '100%', height: 230, borderRadius: 14 }} />
+          : <Image source={{ uri: offer.media_url }} style={{ width: '100%', height: 230, borderRadius: 14, resizeMode: 'cover' }} />) : null}
+        <Text style={[styles.eyebrow, { marginTop: 14 }]}>{offer.category}</Text>
+        <Text style={styles.pageTitle}>{offer.title}</Text>
+        <Text style={styles.subtitle}>{offer.advertiser_name} · {offer.city}/{offer.state}</Text>
+        <Text style={styles.infoText}>{offer.description}</Text>
+        <View style={styles.detailBox}>
+          {offer.original_price ? <Text style={{ color: C.muted, textDecorationLine: 'line-through' }}>Preço normal: {promotionMoney(offer.original_price)}</Text> : null}
+          {offer.promotional_price ? <Text style={{ color: C.green, fontSize: 25, fontWeight: '900', marginTop: 5 }}>Agora: {promotionMoney(offer.promotional_price)}</Text> : null}
+          <Text style={styles.infoText}>Validade: até {new Date(offer.ends_at).toLocaleString('pt-BR')}</Text>
+          <Text style={styles.infoText}>Alcance: {offer.targeting_scope === 'region' ? offer.target_region : 'Toda a cidade'}</Text>
+          {offer.neighborhood ? <Text style={styles.infoText}>Bairro: {offer.neighborhood}</Text> : null}
+          <Text style={styles.infoText}>Situação: {expired ? 'Encerrada' : offer.status === 'paused' ? 'Pausada' : 'Ativa'}</Text>
+        </View>
+        {!expired && offer.status === 'active' ? (
+          <Pressable style={styles.primaryButton} onPress={() => { const phone = normalizeWhatsApp(offer.whatsapp); const message = encodeURIComponent(`Olá! Vi a promoção "${offer.title}" no MUVORA e gostaria de saber mais.`); Linking.openURL(`https://wa.me/${phone}?text=${message}`).catch(() => Alert.alert('Não foi possível abrir o WhatsApp', 'Tente novamente.')); }}>
+            <Text style={styles.primaryButtonText}>💬 Aproveitar promoção pelo WhatsApp</Text>
+          </Pressable>
+        ) : null}
+      </>
+    );
+  }
+
   function renderHome() {
     const visibleGroups = groups.filter(g =>
       (g.name + g.desc).toLowerCase().includes(search.toLowerCase())
@@ -2458,6 +2886,26 @@ async function handleLogoPress() {
         </View>
 
         {renderAdBanner()}
+
+        <View style={styles.adsHeading}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.sectionTitle}>🏷️ MUVORA OFERTAS</Text>
+            <Text style={styles.subtitle}>Descontos e promoções por tempo limitado</Text>
+          </View>
+          <Pressable onPress={() => setPage('offers')}>
+            <Text style={styles.seeAll}>Ver ofertas →</Text>
+          </Pressable>
+        </View>
+        {businessPromotions.filter(offer => offer.status === 'active' && new Date(offer.ends_at).getTime() > Date.now()).slice(0, 2).length
+          ? businessPromotions.filter(offer => offer.status === 'active' && new Date(offer.ends_at).getTime() > Date.now()).slice(0, 2).map(renderBusinessPromotionCard)
+          : <View style={styles.emptyCategory}>
+              <Text style={styles.emptyCategoryIcon}>🏷️</Text>
+              <Text style={styles.emptyCategoryTitle}>Promoções chegando em breve</Text>
+              <Text style={styles.emptyCategoryText}>As melhores oportunidades da sua cidade aparecerão aqui.</Text>
+            </View>}
+        <Pressable style={styles.secondaryButton} onPress={() => setPage('offers')}>
+          <Text style={styles.secondaryButtonText}>Explorar MUVORA OFERTAS</Text>
+        </Pressable>
 
         <Text style={styles.sectionTitle}>Explore todos os grupos</Text>
         <Text style={styles.subtitle}>Escolha uma área para começar</Text>
@@ -5172,6 +5620,10 @@ async function handleLogoPress() {
     if (page === 'security') return renderSecurity();
     if (page === 'resetPassword') return renderAccountPasswordReset();
     if (page === 'premiumListings') return renderPremiumListings();
+    if (page === 'offers') return renderBusinessOffers();
+    if (page === 'offerPublish') return renderPromotionPublish();
+    if (page === 'myOffers') return renderMyBusinessOffers();
+    if (page === 'offerDetail') return renderBusinessPromotionDetail();
         if (page === 'travelPublish') return renderTravelPublish();
     if (page === 'travelDetail') return renderTravelDetail();
     if (page === 'myTravelOffers') return renderMyTravelOffers();
