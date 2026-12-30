@@ -523,7 +523,7 @@ async function handlePasswordRecovery() {
     const { error } = await supabase.auth.resetPasswordForEmail(
       authEmail.trim().toLowerCase(),
       {
-        redirectTo: 'https://stalwart-zabaione-d4b57e.netlify.app'
+        redirectTo: 'https://muvora-web.pages.dev'
       }
     );
 
@@ -892,12 +892,19 @@ async function handleLogout() {
         }
 
         if (active && (type === 'recovery' || accessToken || code)) {
-          setTravelRecoveryMode(true);
-          setPage('group');
-          setSelectedGroup(groups.find(item => item.id === 'travel'));
-          setSelectedModuleCategory('');
-          setActiveTab('Buscar');
-          Alert.alert('Recuperação de senha', 'Agora crie uma nova senha para sua conta MUVORA.');
+          const isTravelRecovery = params.get('flow') === 'travel';
+          if (isTravelRecovery) {
+            setTravelRecoveryMode(true);
+            setPage('group');
+            setSelectedGroup(groups.find(item => item.id === 'travel'));
+            setSelectedModuleCategory('');
+            setActiveTab('Buscar');
+          } else {
+            setPage('resetPassword');
+            setAuthNewPassword('');
+            setAuthConfirmPassword('');
+            Alert.alert('Recuperação de senha', 'Agora crie uma nova senha para sua conta MUVORA.');
+          }
         }
       } catch (error) {
         if (active) Alert.alert('Link de recuperação', error?.message || 'Não foi possível validar o link. Solicite um novo e-mail.');
@@ -908,11 +915,18 @@ async function handleLogout() {
     const linkSubscription = Linking.addEventListener('url', event => handleRecoveryUrl(event.url));
     const authSubscription = supabase.auth.onAuthStateChange((event) => {
       if (event === 'PASSWORD_RECOVERY' && active) {
-        setTravelRecoveryMode(true);
-        setPage('group');
-        setSelectedGroup(groups.find(item => item.id === 'travel'));
-        setSelectedModuleCategory('');
-        setActiveTab('Buscar');
+        const isTravelRecovery = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('flow') === 'travel';
+        if (isTravelRecovery) {
+          setTravelRecoveryMode(true);
+          setPage('group');
+          setSelectedGroup(groups.find(item => item.id === 'travel'));
+          setSelectedModuleCategory('');
+          setActiveTab('Buscar');
+        } else {
+          setPage('resetPassword');
+          setAuthNewPassword('');
+          setAuthConfirmPassword('');
+        }
       }
     });
 
@@ -3119,10 +3133,10 @@ async function handleLogoPress() {
     try {
       setTravelSaving(true);
       const { error } = await supabase.auth.resetPasswordForEmail(travelAuthEmail.trim(), {
-        redirectTo: 'https://stalwart-zabaione-d4b57e.netlify.app'
+        redirectTo: 'https://muvora-web.pages.dev/?flow=travel'
       });
       if (error) throw error;
-      Alert.alert('E-mail enviado', 'Confira sua caixa de entrada, Spam e Promoções. Abra o link pelo Expo Go para cadastrar uma nova senha.');
+      Alert.alert('E-mail enviado', 'Confira sua caixa de entrada, Spam e Promoções. Abra o link para cadastrar uma nova senha.');
     } catch (error) {
       Alert.alert('Não foi possível enviar', error?.message || 'Tente novamente mais tarde.');
     } finally {
@@ -4342,6 +4356,71 @@ async function handleLogoPress() {
     );
   }
 
+  async function handleAccountPasswordUpdate() {
+    if (authNewPassword.length < 6) {
+      Alert.alert('Senha muito curta', 'A nova senha precisa ter pelo menos 6 caracteres.');
+      return;
+    }
+    if (authNewPassword !== authConfirmPassword) {
+      Alert.alert('Senhas diferentes', 'Digite a mesma senha nos dois campos.');
+      return;
+    }
+    try {
+      setAuthLoading(true);
+      const { error } = await supabase.auth.updateUser({ password: authNewPassword });
+      if (error) throw error;
+      setAuthNewPassword('');
+      setAuthConfirmPassword('');
+      setPage('home');
+      setActiveTab('Perfil');
+      Alert.alert('Senha atualizada', 'Sua senha da MUVORA foi alterada com sucesso.');
+    } catch (error) {
+      Alert.alert('Não foi possível alterar a senha', error?.message || 'Solicite um novo link de recuperação e tente novamente.');
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  function renderAccountPasswordReset() {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <ScrollView contentContainerStyle={{ padding: 22, flexGrow: 1, justifyContent: 'center' }}>
+          <Text style={{ color: C.green, fontSize: 11, fontWeight: '900', letterSpacing: 1 }}>SEGURANÇA DA CONTA</Text>
+          <Text style={[styles.pageTitle, { marginTop: 12 }]}>Criar nova senha</Text>
+          <Text style={[styles.subtitle, { marginTop: 10, marginBottom: 22 }]}>
+            Escolha uma nova senha para recuperar o acesso à sua conta MUVORA.
+          </Text>
+          <Text style={styles.fieldLabel}>Nova senha</Text>
+          <TextInput
+            style={styles.input}
+            value={authNewPassword}
+            onChangeText={setAuthNewPassword}
+            placeholder="Digite a nova senha"
+            placeholderTextColor={C.muted}
+            secureTextEntry
+            autoCapitalize="none"
+          />
+          <Text style={styles.fieldLabel}>Confirmar nova senha</Text>
+          <TextInput
+            style={styles.input}
+            value={authConfirmPassword}
+            onChangeText={setAuthConfirmPassword}
+            placeholder="Digite novamente a nova senha"
+            placeholderTextColor={C.muted}
+            secureTextEntry
+            autoCapitalize="none"
+          />
+          <Pressable style={styles.primaryButton} onPress={handleAccountPasswordUpdate} disabled={authLoading}>
+            <Text style={styles.primaryButtonText}>{authLoading ? 'SALVANDO...' : 'SALVAR NOVA SENHA'}</Text>
+          </Pressable>
+          <Pressable style={styles.secondaryButton} onPress={() => { setPage('home'); setAuthMode('login'); }}>
+            <Text style={styles.secondaryButtonText}>Voltar ao login</Text>
+          </Pressable>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
   function renderSecurity() {
     return (
       <>
@@ -4475,6 +4554,7 @@ async function handleLogoPress() {
     if (page === 'paymentHistory') return renderPaymentHistory();
     if (page === 'editProfile') return renderEditProfile();
     if (page === 'security') return renderSecurity();
+    if (page === 'resetPassword') return renderAccountPasswordReset();
     if (page === 'premiumListings') return renderPremiumListings();
         if (page === 'travelPublish') return renderTravelPublish();
     if (page === 'travelDetail') return renderTravelDetail();
