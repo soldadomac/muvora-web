@@ -218,6 +218,7 @@ const propertyTypes = [
 
 // Campos adicionais exibidos conforme a categoria e a subcategoria do anúncio.
 // Os valores são gravados no JSONB property_details, sem exigir novas colunas.
+// MUVORA: rebuild de produção para republicar detalhes dinâmicos
 function getMarketplaceDetailFields(category, subcategory) {
   const common = [
     { key: 'brand', label: 'Marca', placeholder: 'Ex.: Apple, Samsung, LG' },
