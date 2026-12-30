@@ -764,7 +764,7 @@ async function saveUnlockPattern() {
     setPatternMessage('Conecte pelo menos 4 pontos.');
     return;
   }
-  if (!patternSetupStage) {
+  if (patternSetupStage !== 'confirm') {
     setPatternFirst(value);
     setPatternSetupStage('confirm');
     setPatternDots([]);
