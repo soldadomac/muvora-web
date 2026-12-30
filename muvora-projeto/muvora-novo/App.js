@@ -355,6 +355,7 @@ const [profileSaving, setProfileSaving] = useState(false);
 const [profilePhotoUploading, setProfilePhotoUploading] = useState(false);
 const [authNewPassword, setAuthNewPassword] = useState('');
 const [authConfirmPassword, setAuthConfirmPassword] = useState('');
+const [authFeedback, setAuthFeedback] = useState(null);
 // VERIFICAR SESSÃO E MONITORAR LOGIN
 useEffect(() => {
   let mounted = true;
@@ -513,12 +514,13 @@ async function handleRegister() {
 // RECUPERAR SENHA
 async function handlePasswordRecovery() {
   if (!authEmail.trim()) {
-    Alert.alert('Atenção', 'Informe seu e-mail primeiro.');
+    setAuthFeedback({ type: 'error', title: 'E-mail necessário', message: 'Informe seu e-mail para receber o link de recuperação.' });
     return;
   }
 
   try {
     setAuthLoading(true);
+    setAuthFeedback(null);
 
     const { error } = await supabase.auth.resetPasswordForEmail(
       authEmail.trim().toLowerCase(),
@@ -529,12 +531,17 @@ async function handlePasswordRecovery() {
 
     if (error) throw error;
 
-    Alert.alert(
-      'E-mail enviado',
-      'Se o endereço estiver cadastrado, você receberá as instruções para redefinir sua senha.'
-    );
+    setAuthFeedback({
+      type: 'success',
+      title: 'Solicitação recebida!',
+      message: 'Se este e-mail estiver cadastrado, enviaremos um link para redefinir sua senha. Verifique sua caixa de entrada, Spam e Promoções.'
+    });
   } catch (error) {
-    Alert.alert('Erro', error.message);
+    setAuthFeedback({
+      type: 'error',
+      title: 'Não foi possível enviar',
+      message: error?.message || 'Ocorreu um erro ao solicitar a recuperação. Tente novamente.'
+    });
   } finally {
     setAuthLoading(false);
   }
@@ -4358,24 +4365,31 @@ async function handleLogoPress() {
 
   async function handleAccountPasswordUpdate() {
     if (authNewPassword.length < 6) {
-      Alert.alert('Senha muito curta', 'A nova senha precisa ter pelo menos 6 caracteres.');
+      setAuthFeedback({ type: 'error', title: 'Senha muito curta', message: 'A nova senha precisa ter pelo menos 6 caracteres.' });
       return;
     }
     if (authNewPassword !== authConfirmPassword) {
-      Alert.alert('Senhas diferentes', 'Digite a mesma senha nos dois campos.');
+      setAuthFeedback({ type: 'error', title: 'Senhas diferentes', message: 'Digite a mesma senha nos dois campos.' });
       return;
     }
     try {
       setAuthLoading(true);
+      setAuthFeedback(null);
       const { error } = await supabase.auth.updateUser({ password: authNewPassword });
       if (error) throw error;
       setAuthNewPassword('');
       setAuthConfirmPassword('');
-      setPage('home');
-      setActiveTab('Perfil');
-      Alert.alert('Senha atualizada', 'Sua senha da MUVORA foi alterada com sucesso.');
+      setAuthFeedback({
+        type: 'success',
+        title: 'Senha alterada com sucesso!',
+        message: 'Sua senha da MUVORA foi atualizada. Agora você já pode continuar usando sua conta com a nova senha.'
+      });
     } catch (error) {
-      Alert.alert('Não foi possível alterar a senha', error?.message || 'Solicite um novo link de recuperação e tente novamente.');
+      setAuthFeedback({
+        type: 'error',
+        title: 'Não foi possível alterar a senha',
+        message: error?.message || 'Solicite um novo link de recuperação e tente novamente.'
+      });
     } finally {
       setAuthLoading(false);
     }
@@ -4390,32 +4404,54 @@ async function handleLogoPress() {
           <Text style={[styles.subtitle, { marginTop: 10, marginBottom: 22 }]}>
             Escolha uma nova senha para recuperar o acesso à sua conta MUVORA.
           </Text>
-          <Text style={styles.fieldLabel}>Nova senha</Text>
-          <TextInput
-            style={styles.input}
-            value={authNewPassword}
-            onChangeText={setAuthNewPassword}
-            placeholder="Digite a nova senha"
-            placeholderTextColor={C.muted}
-            secureTextEntry
-            autoCapitalize="none"
-          />
-          <Text style={styles.fieldLabel}>Confirmar nova senha</Text>
-          <TextInput
-            style={styles.input}
-            value={authConfirmPassword}
-            onChangeText={setAuthConfirmPassword}
-            placeholder="Digite novamente a nova senha"
-            placeholderTextColor={C.muted}
-            secureTextEntry
-            autoCapitalize="none"
-          />
-          <Pressable style={styles.primaryButton} onPress={handleAccountPasswordUpdate} disabled={authLoading}>
-            <Text style={styles.primaryButtonText}>{authLoading ? 'SALVANDO...' : 'SALVAR NOVA SENHA'}</Text>
-          </Pressable>
-          <Pressable style={styles.secondaryButton} onPress={() => { setPage('home'); setAuthMode('login'); }}>
-            <Text style={styles.secondaryButtonText}>Voltar ao login</Text>
-          </Pressable>
+
+          {authFeedback && (
+            <View style={{
+              backgroundColor: authFeedback.type === 'success' ? '#173D36' : '#492B32',
+              borderWidth: 1,
+              borderColor: authFeedback.type === 'success' ? C.green : '#D66A78',
+              borderRadius: 13,
+              padding: 15,
+              marginBottom: 18
+            }}>
+              <Text style={{ color: authFeedback.type === 'success' ? C.green : '#FF9EAA', fontWeight: '900', fontSize: 14, marginBottom: 6 }}>
+                {authFeedback.type === 'success' ? '✓ ' : '⚠ '}{authFeedback.title}
+              </Text>
+              <Text style={{ color: C.white, fontSize: 12, lineHeight: 19 }}>{authFeedback.message}</Text>
+            </View>
+          )}
+
+          {authFeedback?.type === 'success' ? (
+            <Pressable style={styles.primaryButton} onPress={() => { setAuthFeedback(null); setPage('home'); setActiveTab('Início'); }}>
+              <Text style={styles.primaryButtonText}>CONTINUAR PARA A MUVORA</Text>
+            </Pressable>
+          ) : (
+            <>
+              <Text style={styles.fieldLabel}>Nova senha</Text>
+              <TextInput
+                style={styles.input}
+                value={authNewPassword}
+                onChangeText={value => { setAuthNewPassword(value); if (authFeedback) setAuthFeedback(null); }}
+                placeholder="Digite a nova senha"
+                placeholderTextColor={C.muted}
+                secureTextEntry
+                autoCapitalize="none"
+              />
+              <Text style={styles.fieldLabel}>Confirmar nova senha</Text>
+              <TextInput
+                style={styles.input}
+                value={authConfirmPassword}
+                onChangeText={value => { setAuthConfirmPassword(value); if (authFeedback) setAuthFeedback(null); }}
+                placeholder="Digite novamente a nova senha"
+                placeholderTextColor={C.muted}
+                secureTextEntry
+                autoCapitalize="none"
+              />
+              <Pressable style={styles.primaryButton} onPress={handleAccountPasswordUpdate} disabled={authLoading}>
+                <Text style={styles.primaryButtonText}>{authLoading ? 'SALVANDO...' : 'SALVAR NOVA SENHA'}</Text>
+              </Pressable>
+            </>
+          )}
         </ScrollView>
       </SafeAreaView>
     );
@@ -4657,9 +4693,26 @@ console.log('CARREGAMENTO:', authLoading);
           )}
 
           {authMode === 'login' && (
-            <Pressable onPress={handlePasswordRecovery} style={{ padding: 16, alignItems: 'center' }}>
-              <Text style={{ color: C.green }}>Esqueci minha senha</Text>
-            </Pressable>
+            <>
+              <Pressable onPress={handlePasswordRecovery} disabled={authLoading} style={{ padding: 16, alignItems: 'center', opacity: authLoading ? 0.6 : 1 }}>
+                <Text style={{ color: C.green }}>{authLoading ? 'Enviando...' : 'Esqueci minha senha'}</Text>
+              </Pressable>
+              {authFeedback && (
+                <View style={{
+                  backgroundColor: authFeedback.type === 'success' ? '#173D36' : '#492B32',
+                  borderWidth: 1,
+                  borderColor: authFeedback.type === 'success' ? C.green : '#D66A78',
+                  borderRadius: 13,
+                  padding: 14,
+                  marginBottom: 14
+                }}>
+                  <Text style={{ color: authFeedback.type === 'success' ? C.green : '#FF9EAA', fontWeight: '900', fontSize: 13, marginBottom: 5 }}>
+                    {authFeedback.type === 'success' ? '✓ ' : '⚠ '}{authFeedback.title}
+                  </Text>
+                  <Text style={{ color: C.white, fontSize: 12, lineHeight: 18 }}>{authFeedback.message}</Text>
+                </View>
+              )}
+            </>
           )}
 
           <Pressable
