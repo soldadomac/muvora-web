@@ -60,6 +60,23 @@ function normalizeComparisonText(value) {
     .replace(/\s+/g, ' ');
 }
 
+function normalizeComparisonState(value) {
+  const state = normalizeComparisonText(value);
+  const aliases = {
+    acre: 'ac', alagoas: 'al', amapa: 'ap', amazonas: 'am',
+    bahia: 'ba', ceara: 'ce', 'distrito federal': 'df',
+    'espirito santo': 'es', goias: 'go', maranhao: 'ma',
+    'mato grosso': 'mt', 'mato grosso do sul': 'ms',
+    'minas gerais': 'mg', para: 'pa', paraiba: 'pb',
+    parana: 'pr', pernambuco: 'pe', piaui: 'pi',
+    'rio de janeiro': 'rj', 'rio grande do norte': 'rn',
+    'rio grande do sul': 'rs', rondonia: 'ro', roraima: 'rr',
+    'santa catarina': 'sc', 'sao paulo': 'sp', sergipe: 'se',
+    tocantins: 'to'
+  };
+  return aliases[state] || state;
+}
+
 function getPublicLocation(product) {
   const neighborhood = product?.addressNeighborhood ||
     product?.address?.neighborhood || '';
@@ -1470,11 +1487,11 @@ async function handleLogoPress() {
       }));
 
       const cityKey = normalizeComparisonText(comparisonCity);
-      const stateKey = normalizeComparisonText(comparisonState);
+      const stateKey = normalizeComparisonState(comparisonState);
       const localOffers = cityKey
         ? offers.filter(item =>
             normalizeComparisonText(item.city) === cityKey &&
-            (!stateKey || normalizeComparisonText(item.state) === stateKey)
+            (!stateKey || normalizeComparisonState(item.state) === stateKey)
           )
         : offers;
 
