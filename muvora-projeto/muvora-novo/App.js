@@ -1760,13 +1760,21 @@ async function handleLogoPress() {
             currency: 'BRL',
             city: newProduct.addressCity || '',
             state: newProduct.addressState || '',
-            address_label: [
-              newProduct.addressStreet,
-              newProduct.addressNumber,
-              newProduct.addressNeighborhood,
-              newProduct.addressCity,
-              newProduct.addressState
-            ].filter(Boolean).join(', '),
+            // Endereço completo somente para lojas; pessoa física exibe região,
+            // evitando publicar o endereço residencial exato no comparador.
+            address_label: newProduct.type === 'Loja'
+              ? [
+                  newProduct.addressStreet,
+                  newProduct.addressNumber,
+                  newProduct.addressNeighborhood,
+                  newProduct.addressCity,
+                  newProduct.addressState
+                ].filter(Boolean).join(', ')
+              : [
+                  newProduct.addressNeighborhood,
+                  newProduct.addressCity,
+                  newProduct.addressState
+                ].filter(Boolean).join(', '),
             conditions: {
               condition: newProduct.condition || 'Novo',
               whatsapp: newProduct.sellerWhatsApp || '',
