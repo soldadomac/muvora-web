@@ -4391,6 +4391,7 @@ const styles = StyleSheet.create({
     width: 75, height: 75,
     borderRadius: 12, backgroundColor: '#263A45'
   },
+  premiumTag: { color: C.gold, fontSize: 9, fontWeight: '900', letterSpacing: 0.6, marginBottom: 4 },
   productTitle: { color: C.white, fontSize: 14, fontWeight: '800' },
   productDescription: { color: C.muted, fontSize: 11, marginTop: 4 },
   productPrice: {
