@@ -964,6 +964,7 @@ async function handleLogout() {
   const [promotionMedia, setPromotionMedia] = useState(null);
   const [selectedBusinessPromotion, setSelectedBusinessPromotion] = useState(null);
   const [offersCityFilter, setOffersCityFilter] = useState('');
+  const [offersRegionFilter, setOffersRegionFilter] = useState('');
   const [offersCategoryFilter, setOffersCategoryFilter] = useState('Todas');
 
   const [ads, setAds] = useState(initialAds);
@@ -2686,6 +2687,7 @@ async function handleLogoPress() {
       offer.status === 'active' && new Date(offer.starts_at).getTime() <= now &&
       new Date(offer.ends_at).getTime() > now &&
       (!offersCityFilter.trim() || offer.city.toLowerCase().includes(offersCityFilter.trim().toLowerCase())) &&
+      (offer.targeting_scope !== 'region' || (offersRegionFilter.trim() && String(offer.target_region || '').toLowerCase().includes(offersRegionFilter.trim().toLowerCase()))) &&
       (offersCategoryFilter === 'Todas' || offer.category === offersCategoryFilter)
     );
     return (
@@ -2703,6 +2705,7 @@ async function handleLogoPress() {
           <Text style={styles.secondaryButtonText}>Minhas promoções</Text>
         </Pressable>
         <TextInput style={styles.input} placeholder="Filtrar por cidade" placeholderTextColor="#82909B" value={offersCityFilter} onChangeText={setOffersCityFilter} />
+        <TextInput style={styles.input} placeholder="Filtrar por bairro/região (para ofertas locais)" placeholderTextColor="#82909B" value={offersRegionFilter} onChangeText={setOffersRegionFilter} />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 10 }}>
           {['Todas', ...promotionCategories].map(category => (
             <Pressable key={category} onPress={() => setOffersCategoryFilter(category)} style={[styles.chip, offersCategoryFilter === category && styles.chipSelected]}>
