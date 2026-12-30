@@ -5877,7 +5877,7 @@ async function handleLogoPress() {
           city: businessForm.city.trim(),
           state: businessForm.state.trim().toUpperCase(),
           description: businessForm.description.trim() || null,
-          public_slug: businessForm.name.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + Math.random().toString(36).slice(2, 7)
+          public_slug: businessForm.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + Math.random().toString(36).slice(2, 7)
         })
         .select('id,name,business_type,city,state,status,created_at,public_slug,logo_url')
         .single();
@@ -6010,7 +6010,7 @@ async function handleLogoPress() {
       results.forEach(result => { if (result.error) throw result.error; });
       let store = results[0].data;
       if (!store.public_slug) {
-        const slug = store.name.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + String(store.id).slice(0, 6);
+        const slug = store.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + String(store.id).slice(0, 6);
         const { data: updatedStore, error: slugError } = await supabase.from('stores').update({ public_slug: slug }).eq('id', store.id).select('*').single();
         if (slugError) throw slugError;
         store = updatedStore;
