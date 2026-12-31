@@ -7174,6 +7174,9 @@ async function handleLogoPress() {
     return renderAccountPasswordReset();
   }
 
+  // LINK PÚBLICO DE AGENDAMENTO: cliente acessa sem login/cadastro e sem o menu interno.
+  if (publicBookingSlug) return <BusinessBooking slug={publicBookingSlug} />;
+
   // TELA DE ENTRADA RÁPIDA — BIOMETRIA, PADRÃO OU SENHA
   if (authUser && patternLocked && !publicBookingSlug) {
     return (
