@@ -766,7 +766,9 @@ async function handlePasswordRecovery() {
     const { error } = await supabase.auth.resetPasswordForEmail(
       authEmail.trim().toLowerCase(),
       {
-        redirectTo: 'https://muvora-web.pages.dev'
+        redirectTo: Platform.OS === 'web' && typeof window !== 'undefined'
+          ? window.location.origin + '/'
+          : 'https://muvora-web.pages.dev/'
       }
     );
 
@@ -1364,7 +1366,11 @@ async function handleLogout() {
       if (!url || googleOAuthPending.current) return;
       try {
         const parsedUrl = new URL(url);
-        if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== 'muvora-web.pages.dev') return;
+        const isMuvoraPagesHost =
+          parsedUrl.protocol === 'https:' &&
+          (parsedUrl.hostname === 'muvora-web.pages.dev' ||
+            parsedUrl.hostname.endsWith('.muvora-web.pages.dev'));
+        if (!isMuvoraPagesHost) return;
 
         const queryPart = url.includes('?') ? url.split('?')[1].split('#')[0] : '';
         const hashPart = url.includes('#') ? url.split('#')[1] : '';
@@ -1407,7 +1413,11 @@ async function handleLogout() {
       }
     }
 
-    Linking.getInitialURL().then(handleRecoveryUrl).catch(() => {});
+    // No navegador, lê o endereço atual diretamente para não depender
+    // do comportamento do Linking na abertura inicial da página.
+    if (typeof window !== 'undefined') {
+      handleRecoveryUrl(window.location.href);
+    }
     const linkSubscription = Linking.addEventListener('url', event => handleRecoveryUrl(event.url));
     // A tela de recuperação é aberta exclusivamente pelo deep link
     // que contém type=recovery, validado em handleRecoveryUrl acima.
@@ -4476,7 +4486,9 @@ async function handleLogoPress() {
     try {
       setTravelSaving(true);
       const { error } = await supabase.auth.resetPasswordForEmail(travelAuthEmail.trim(), {
-        redirectTo: 'https://muvora-web.pages.dev/?flow=travel'
+        redirectTo: (Platform.OS === 'web' && typeof window !== 'undefined'
+          ? window.location.origin
+          : 'https://muvora-web.pages.dev') + '/?flow=travel'
       });
       if (error) throw error;
       Alert.alert('E-mail enviado', 'Confira sua caixa de entrada, Spam e Promoções. Abra o link para cadastrar uma nova senha.');
