@@ -496,6 +496,7 @@ const [authConfirmPassword, setAuthConfirmPassword] = useState('');
 const [authFeedback, setAuthFeedback] = useState(null);
 // Evita que o retorno do OAuth do Google seja interpretado como recuperação de senha.
 const googleOAuthPending = useRef(false);
+const passwordRecoveryPending = useRef(false);
 const googleOAuthTimeout = useRef(null);
 const clearGoogleOAuthPending = () => {
   googleOAuthPending.current = false;
@@ -523,6 +524,7 @@ useEffect(() => {
 
       const { error } = await supabase.auth.exchangeCodeForSession(code);
       if (error) throw error;
+      clearGoogleOAuthPending();
 
       // Remove o código de uso único do endereço após a troca bem-sucedida.
       callbackUrl.searchParams.delete('code');
@@ -578,10 +580,18 @@ useEffect(() => {
 
     if (event === 'INITIAL_SESSION') {
       applyInitialPatternLock(sessionUser);
+    } else if (event === 'PASSWORD_RECOVERY') {
+      passwordRecoveryPending.current = true;
+      setPatternLocked(false);
+      setPage('resetPassword');
     } else if (event === 'SIGNED_IN') {
       setPatternLocked(false);
-      setPage('home');
-      setActiveTab('Início');
+      // A troca do código de recuperação também autentica a sessão.
+      // Não redirecionar para a tela inicial durante esse fluxo.
+      if (!passwordRecoveryPending.current) {
+        setPage('home');
+        setActiveTab('Início');
+      }
     } else if (!sessionUser) {
       setPatternLocked(false);
     }
@@ -1410,7 +1420,7 @@ async function handleLogout() {
     let active = true;
 
     async function handleRecoveryUrl(url) {
-      if (!url || googleOAuthPending.current) return;
+      if (!url) return;
       try {
         const parsedUrl = new URL(url);
         const isMuvoraPagesHost =
@@ -1426,10 +1436,13 @@ async function handleLogout() {
         const refreshToken = params.get('refresh_token');
         const code = params.get('code');
         const type = params.get('type');
+        if (googleOAuthPending.current && type !== 'recovery') return;
 
         // Só processa tokens quando o link declara explicitamente recuperação.
         // Links de login (incluindo Google OAuth) são tratados pelo fluxo próprio.
         if (active && type === 'recovery') {
+          passwordRecoveryPending.current = true;
+          setPage('resetPassword');
           if (code) {
             const { error } = await supabase.auth.exchangeCodeForSession(code);
             if (error) throw error;
@@ -5777,6 +5790,7 @@ async function handleLogoPress() {
       if (error) throw error;
       setAuthNewPassword('');
       setAuthConfirmPassword('');
+      passwordRecoveryPending.current = false;
       setAuthFeedback({
         type: 'success',
         title: 'Senha alterada com sucesso!',
