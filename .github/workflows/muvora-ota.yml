@@ -38,10 +38,10 @@ jobs:
 
       - name: Salvar package-lock atualizado
         run: |
-          if ! git diff --quiet -- muvora-projeto/muvora-novo/package-lock.json; then
+          if ! git diff --quiet -- package-lock.json; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add muvora-projeto/muvora-novo/package-lock.json
+            git add package-lock.json
             git commit -m "Sincronizar dependências do MUVORA"
             git push
           fi
