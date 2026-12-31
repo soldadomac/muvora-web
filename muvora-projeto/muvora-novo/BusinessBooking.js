@@ -54,6 +54,7 @@ export default function BusinessBooking({ slug }) {
   const [serviceId, setServiceId] = useState('');
   const [staffId, setStaffId] = useState('');
   const [slots, setSlots] = useState([]);
+  const [scheduleException, setScheduleException] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -98,11 +99,13 @@ export default function BusinessBooking({ slug }) {
   useEffect(() => {
     if (!store?.id || store.status !== 'active' || !store.booking_enabled || !serviceId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       setSlots([]);
+      setScheduleException(null);
       setSelectedSlot(null);
       return;
     }
     if (staff.length && !staffId) {
       setSlots([]);
+      setScheduleException(null);
       setSelectedSlot(null);
       return;
     }
@@ -112,6 +115,19 @@ export default function BusinessBooking({ slug }) {
       setSelectedSlot(null);
       setError('');
       try {
+        const { data: exception, error: exceptionError } = await supabase
+          .from('business_schedule_exceptions')
+          .select('title,is_closed,opens_at,closes_at')
+          .eq('store_id', store.id)
+          .eq('exception_date', date)
+          .is('staff_id', null)
+          .maybeSingle();
+        if (exceptionError) throw exceptionError;
+        if (alive) setScheduleException(exception || null);
+        if (exception?.is_closed) {
+          if (alive) setSlots([]);
+          return;
+        }
         const { data, error: slotsError } = await supabase.rpc('get_business_booking_slots', {
           p_slug: slug, p_date: date, p_service_id: serviceId, p_staff_id: staffId || null
         });
@@ -238,6 +254,7 @@ export default function BusinessBooking({ slug }) {
               } else {
                 setSelectedSlot(null);
                 setSlots([]);
+                setScheduleException(null);
               }
             }}
               keyboardType="numeric" maxLength={10}
@@ -251,7 +268,11 @@ export default function BusinessBooking({ slug }) {
               <View style={styles.availableBadge}><View style={styles.availableDot} /><Text style={styles.availableBadgeText}>Livre</Text></View>
             </View>
             {slotsLoading ? <View style={styles.center}><ActivityIndicator color={COLORS.green} /><Text style={styles.muted}>Buscando horários...</Text></View> :
-              slots.length ? <View style={styles.scheduleCard}>
+              scheduleException?.is_closed ? <View style={styles.closedDayCard}>
+                <Text style={styles.closedDayEyebrow}>ESTABELECIMENTO FECHADO</Text>
+                <Text style={styles.closedDayTitle}>{scheduleException.title || 'FECHADO'}</Text>
+                <Text style={styles.closedDayText}>Não há horários de atendimento nesta data.</Text>
+              </View> : slots.length ? <View style={styles.scheduleCard}>
                 {[
                   { key: 'morning', title: 'MANHÃ', subtitle: 'Antes das 12h', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) < 12) },
                   { key: 'afternoon', title: 'TARDE', subtitle: 'Das 12h às 17h59', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 12 && Number(formatTime(slot.slot_start).slice(0, 2)) < 18) },
@@ -280,18 +301,20 @@ export default function BusinessBooking({ slug }) {
                 ))}
               </View> : <View style={styles.noSlotsCard}><Text style={styles.noSlotsIcon}>☼</Text><Text style={styles.noSlotsTitle}>Sem horários disponíveis</Text><Text style={styles.muted}>Escolha outra data para consultar novos horários.</Text></View>}
 
-            <Text style={styles.sectionTitle}>{staff.length ? '4.' : '3.'} Seus dados</Text>
-            <TextInput value={customerName} onChangeText={setCustomerName} placeholder="Seu nome completo"
-              placeholderTextColor="#82909B" style={styles.input} />
-            <TextInput value={customerPhone} onChangeText={setCustomerPhone} keyboardType="phone-pad"
-              placeholder="WhatsApp com DDD" placeholderTextColor="#82909B" style={styles.input} />
-            {selectedSlot && <View style={styles.infoBox}><Text style={styles.bodyCenter}>
-              {selectedService?.name} · {new Date(selectedSlot.slot_start).toLocaleDateString('pt-BR')} às {formatTime(selectedSlot.slot_start)}
-            </Text></View>}
-            <Pressable disabled={saving || !selectedSlot} onPress={confirmBooking}
-              style={[styles.primaryButton, (saving || !selectedSlot) && { opacity: 0.5 }]}>
-              <Text style={styles.primaryText}>{saving ? 'Reservando horário...' : 'Confirmar agendamento'}</Text>
-            </Pressable>
+            {!scheduleException?.is_closed && <>
+              <Text style={styles.sectionTitle}>{staff.length ? '4.' : '3.'} Seus dados</Text>
+              <TextInput value={customerName} onChangeText={setCustomerName} placeholder="Seu nome completo"
+                placeholderTextColor="#82909B" style={styles.input} />
+              <TextInput value={customerPhone} onChangeText={setCustomerPhone} keyboardType="phone-pad"
+                placeholder="WhatsApp com DDD" placeholderTextColor="#82909B" style={styles.input} />
+              {selectedSlot && <View style={styles.infoBox}><Text style={styles.bodyCenter}>
+                {selectedService?.name} · {new Date(selectedSlot.slot_start).toLocaleDateString('pt-BR')} às {formatTime(selectedSlot.slot_start)}
+              </Text></View>}
+              <Pressable disabled={saving || !selectedSlot} onPress={confirmBooking}
+                style={[styles.primaryButton, (saving || !selectedSlot) && { opacity: 0.5 }]}>
+                <Text style={styles.primaryText}>{saving ? 'Reservando horário...' : 'Confirmar agendamento'}</Text>
+              </Pressable>
+            </>}
           </>
         ) : null}
 
@@ -343,6 +366,10 @@ const styles = StyleSheet.create({
   slotText: { color: COLORS.white, fontSize: 15, fontWeight: '900', fontVariant: ['tabular-nums'] },
   slotTextActive: { color: '#69E5D4' },
   slotSelectedMark: { color: '#69E5D4', fontSize: 12, fontWeight: '900' },
+  closedDayCard: { alignItems: 'center', padding: 22, borderRadius: 16, backgroundColor: '#40242B', borderWidth: 1, borderColor: '#A83A49' },
+  closedDayEyebrow: { color: '#FF9EAA', fontSize: 11, fontWeight: '900', letterSpacing: 1 },
+  closedDayTitle: { color: COLORS.white, fontSize: 21, fontWeight: '900', textAlign: 'center', marginTop: 8 },
+  closedDayText: { color: '#E8B8BE', fontSize: 12, textAlign: 'center', marginTop: 6 },
   noSlotsCard: { alignItems: 'center', padding: 22, borderRadius: 16, backgroundColor: COLORS.card, borderWidth: 1, borderColor: COLORS.border },
   noSlotsIcon: { color: COLORS.muted, fontSize: 30, marginBottom: 7 },
   noSlotsTitle: { color: COLORS.white, fontSize: 15, fontWeight: '900' },
