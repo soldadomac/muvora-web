@@ -502,6 +502,53 @@ const clearGoogleOAuthPending = () => {
   if (googleOAuthTimeout.current) clearTimeout(googleOAuthTimeout.current);
   googleOAuthTimeout.current = null;
 };
+// RETORNO OAUTH WEB GOOGLE - TROCAR CODE PKCE
+useEffect(() => {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+
+  const callbackUrl = new URL(window.location.href);
+  // Links de recuperação são tratados pelo fluxo próprio abaixo.
+  if (callbackUrl.searchParams.get('type') === 'recovery') return;
+
+  const oauthError = callbackUrl.searchParams.get('error_description') ||
+    callbackUrl.searchParams.get('error');
+  const code = callbackUrl.searchParams.get('code');
+  if (!code && !oauthError) return;
+
+  let active = true;
+  const finishOAuth = async () => {
+    try {
+      setAuthLoading(true);
+      if (oauthError) throw new Error(oauthError);
+
+      const { error } = await supabase.auth.exchangeCodeForSession(code);
+      if (error) throw error;
+
+      // Remove o código de uso único do endereço após a troca bem-sucedida.
+      callbackUrl.searchParams.delete('code');
+      callbackUrl.searchParams.delete('state');
+      window.history.replaceState(
+        {},
+        document.title,
+        callbackUrl.pathname + callbackUrl.search + callbackUrl.hash
+      );
+    } catch (error) {
+      if (active) {
+        console.log('Erro no retorno OAuth do Google:', error?.message);
+        Alert.alert(
+          'Não foi possível concluir o login',
+          error?.message || 'O Google autorizou a conta, mas o retorno ao MUVORA falhou. Tente novamente.'
+        );
+      }
+    } finally {
+      if (active) setAuthLoading(false);
+    }
+  };
+
+  finishOAuth();
+  return () => { active = false; };
+}, []);
+
 // VERIFICAR SESSÃO E MONITORAR LOGIN (EVITA CONDIÇÃO DE CORRIDA)
 useEffect(() => {
   let mounted = true;
@@ -691,8 +738,8 @@ async function handleGoogleLogin() {
     // Se o usuário cancelar o Google, libera a recuperação de senha após 2 minutos.
     googleOAuthTimeout.current = setTimeout(clearGoogleOAuthPending, 120000);
     const isWeb = Platform.OS === 'web';
-    const redirectTo = isWeb
-      ? 'https://teste-muvora-negocios.muvora-web.pages.dev/'
+    const redirectTo = isWeb && typeof window !== 'undefined'
+      ? window.location.origin + '/'
       : 'muvora://google-auth';
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
