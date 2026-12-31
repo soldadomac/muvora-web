@@ -1,5 +1,5 @@
-
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 
 import { createClient } from '@supabase/supabase-js';
 
@@ -13,7 +13,12 @@ export const supabase = createClient(
   {
     auth: {
       experimental: { passkey: true },
-      storage: AsyncStorage,
+      // PKCE é obrigatório porque o retorno web troca o parâmetro ?code por sessão.
+      flowType: 'pkce',
+      // No navegador, mantenha o verificador PKCE entre a ida ao Google e o retorno.
+      storage: Platform.OS === 'web' && typeof window !== 'undefined'
+        ? window.localStorage
+        : AsyncStorage,
       autoRefreshToken: true,
       persistSession: true,
       detectSessionInUrl: false,
