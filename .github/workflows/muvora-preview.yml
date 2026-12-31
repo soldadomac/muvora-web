@@ -1,19 +1,11 @@
-name: MUVORA Teste - Atualizações OTA
+name: MUVORA Teste - Build inicial com OTA
 
 on:
   workflow_dispatch:
-    inputs:
-      acao:
-        description: "Escolha o que executar"
-        required: true
-        type: choice
-        options:
-          - build-inicial
-          - publicar-ota
-        default: build-inicial
 
 jobs:
-  publicar:
+  build-inicial:
+    name: Gerar APK inicial com suporte a atualizações OTA
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -41,9 +33,4 @@ jobs:
           token: ${{ secrets.EXPO_TOKEN }}
 
       - name: Gerar APK inicial com suporte OTA
-        if: ${{ inputs.acao == 'build-inicial' }}
         run: eas build --platform android --profile preview --non-interactive
-
-      - name: Publicar atualização OTA no canal preview
-        if: ${{ inputs.acao == 'publicar-ota' }}
-        run: eas update --channel preview --platform android --message "Atualização do MUVORA Teste" --non-interactive
