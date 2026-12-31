@@ -503,20 +503,86 @@ const clearGoogleOAuthPending = () => {
   if (googleOAuthTimeout.current) clearTimeout(googleOAuthTimeout.current);
   googleOAuthTimeout.current = null;
 };
-// RETORNO OAUTH WEB GOOGLE - TROCAR CODE PKCE
+// RETORNO OAUTH WEB GOOGLE E RECUPERAÇÃO DE SENHA - TROCAR CODE PKCE
 useEffect(() => {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return;
 
   const callbackUrl = new URL(window.location.href);
-  // Links de recuperação são tratados pelo fluxo próprio abaixo.
-  if (callbackUrl.searchParams.get('type') === 'recovery') return;
-
+  const hashParams = new URLSearchParams(callbackUrl.hash.replace(/^#/, ''));
+  const recoveryType = callbackUrl.searchParams.get('type') || hashParams.get('type');
   const oauthError = callbackUrl.searchParams.get('error_description') ||
-    callbackUrl.searchParams.get('error');
-  const code = callbackUrl.searchParams.get('code');
-  if (!code && !oauthError) return;
+    callbackUrl.searchParams.get('error') ||
+    hashParams.get('error_description') ||
+    hashParams.get('error');
+  const code = callbackUrl.searchParams.get('code') || hashParams.get('code');
+  const accessToken = hashParams.get('access_token');
+  const refreshToken = hashParams.get('refresh_token');
 
   let active = true;
+
+  // Mesmo fluxo validado no Android: marcar a recuperação ANTES de criar a sessão,
+  // para o evento SIGNED_IN não mandar o usuário de volta para Início/Login.
+  if (recoveryType === 'recovery') {
+    passwordRecoveryPending.current = true;
+    setPatternLocked(false);
+    setAuthFeedback(null);
+    setAuthNewPassword('');
+    setAuthConfirmPassword('');
+    setPage('resetPassword');
+
+    const finishRecovery = async () => {
+      try {
+        setAuthLoading(true);
+        if (oauthError) throw new Error(oauthError);
+
+        if (code) {
+          const { error } = await supabase.auth.exchangeCodeForSession(code);
+          if (error) throw error;
+        } else if (accessToken && refreshToken) {
+          const { error } = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken
+          });
+          if (error) throw error;
+        } else {
+          throw new Error('O link de recuperação não trouxe uma sessão válida. Solicite um novo e-mail.');
+        }
+
+        if (!active) return;
+        setPage('resetPassword');
+
+        // Remove o código de uso único e os parâmetros de recuperação do endereço.
+        callbackUrl.searchParams.delete('code');
+        callbackUrl.searchParams.delete('type');
+        callbackUrl.searchParams.delete('token_hash');
+        callbackUrl.searchParams.delete('error');
+        callbackUrl.searchParams.delete('error_description');
+        window.history.replaceState(
+          {}, document.title,
+          callbackUrl.pathname + callbackUrl.search
+        );
+      } catch (error) {
+        if (active) {
+          console.log('Erro no retorno de recuperação de senha:', error?.message);
+          setPage('resetPassword');
+          setAuthFeedback({
+            type: 'error',
+            title: 'Não foi possível abrir a recuperação',
+            message: error?.message || 'Solicite um novo e-mail de recuperação e tente novamente.'
+          });
+        }
+      } finally {
+        if (active) setAuthLoading(false);
+      }
+    };
+
+    finishRecovery();
+    return () => { active = false; };
+  }
+
+  // Fluxo normal do login Google na web.
+  if (!code && !oauthError) return;
+
   const finishOAuth = async () => {
     try {
       setAuthLoading(true);
@@ -526,7 +592,6 @@ useEffect(() => {
       if (error) throw error;
       clearGoogleOAuthPending();
 
-      // Remove o código de uso único do endereço após a troca bem-sucedida.
       callbackUrl.searchParams.delete('code');
       callbackUrl.searchParams.delete('state');
       window.history.replaceState(
