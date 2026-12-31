@@ -648,7 +648,8 @@ useEffect(() => {
     if (!mounted) return;
     authEventReceived = true;
     const sessionUser = session?.user ?? null;
-    setAuthUser(sessionUser);
+    // Sessão de recuperação é temporária: nunca representa acesso autenticado ao app.
+    setAuthUser(passwordRecoveryPending.current || event === 'PASSWORD_RECOVERY' ? null : sessionUser);
 
     if (event === 'INITIAL_SESSION') {
       // Recuperação pendente precisa sobreviver ao fechamento/reabertura do APK.
@@ -656,6 +657,7 @@ useEffect(() => {
         if (!mounted) return;
         if (recoveryState === 'pending' && sessionUser) {
           passwordRecoveryPending.current = true;
+          setAuthUser(null);
           passwordRecoveryCompleted.current = false;
           setPatternLocked(false);
           setPage('resetPassword');
@@ -5957,8 +5959,14 @@ async function handleLogoPress() {
     try {
       setAuthLoading(true);
       setAuthFeedback(null);
-      const { error } = await supabase.auth.updateUser({ password: authNewPassword });
+      const { data: updatedData, error } = await supabase.auth.updateUser({ password: authNewPassword });
       if (error) throw error;
+      if (!updatedData?.user?.id) throw new Error('O servidor não confirmou a atualização da senha. Tente novamente.');
+      const { data: verifiedData, error: verifyError } = await supabase.auth.getUser();
+      if (verifyError || verifiedData?.user?.id !== updatedData.user.id) {
+        throw new Error('Não foi possível confirmar a nova senha. O acesso continuará bloqueado.');
+      }
+      setAuthUser(updatedData.user);
       await AsyncStorage.setItem(PASSWORD_RECOVERY_STORAGE_KEY, 'completed').catch(error =>
         console.log('Não foi possível marcar a recuperação como concluída:', error?.message)
       );
@@ -6057,7 +6065,7 @@ async function handleLogoPress() {
             </View>
           )}
 
-          {authFeedback?.type === 'success' && authFeedback?.title === 'Senha alterada com sucesso!' ? (
+          {passwordRecoveryCompleted.current === true && authFeedback?.type === 'success' && authFeedback?.title === 'Senha alterada com sucesso!' ? (
             <Pressable style={styles.primaryButton} onPress={() => { setAuthFeedback(null); setPage('home'); setActiveTab('Início'); }}>
               <Text style={styles.primaryButtonText}>CONTINUAR PARA A MUVORA</Text>
             </Pressable>
