@@ -5942,22 +5942,45 @@ async function handleLogoPress() {
 
   async function cancelPasswordRecoveryAutomatically() {
     if (!passwordRecoveryPending.current || passwordRecoveryCompleted.current) return;
-    passwordRecoveryPending.current = false;
+
+    setAuthLoading(true);
     try {
-      // Revoga a sessão temporária criada pelo link; não concede acesso à conta.
-      await supabase.auth.signOut({ scope: 'local' });
-    } catch (error) {
-      console.log('Encerramento da recuperação abandonada:', error?.message);
-    } finally {
+      // O acesso só é liberado depois que a sessão temporária for realmente encerrada.
+      const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' });
+      if (signOutError) throw signOutError;
+
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (sessionData?.session) {
+        throw new Error('A sessão temporária ainda está ativa. Tente sair novamente.');
+      }
+
+      passwordRecoveryPending.current = false;
+      passwordRecoveryCompleted.current = false;
+      setAuthUser(null);
       setAuthNewPassword('');
       setAuthConfirmPassword('');
       setAuthFeedback(null);
       setPatternLocked(false);
+      setAuthPassword('');
       setAuthMode('login');
       setPage('login');
+
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.history.replaceState({}, document.title, window.location.pathname);
       }
+    } catch (error) {
+      // Falha fechada: mantém a recuperação pendente e não libera a área autenticada.
+      passwordRecoveryPending.current = true;
+      setPage('resetPassword');
+      setAuthFeedback({
+        type: 'error',
+        title: 'Não foi possível cancelar a recuperação',
+        message: 'A sessão temporária não foi encerrada. Por segurança, o acesso continua bloqueado. Tente voltar novamente.'
+      });
+      console.log('Encerramento da recuperação abandonada:', error?.message);
+    } finally {
+      setAuthLoading(false);
     }
   }
 
