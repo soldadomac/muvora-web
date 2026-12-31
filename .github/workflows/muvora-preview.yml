@@ -1,6 +1,11 @@
 name: MUVORA Teste - Build inicial com OTA
 
 on:
+  push:
+    branches:
+      - teste-muvora-negocios
+    paths:
+      - ".github/workflows/muvora-preview.yml"
   workflow_dispatch:
 
 jobs:
@@ -32,5 +37,5 @@ jobs:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
 
-      - name: Gerar APK inicial com suporte OTA
+      - name: Gerar APK inicial com suporte a atualizações OTA
         run: eas build --platform android --profile preview --non-interactive
