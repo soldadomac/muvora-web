@@ -625,18 +625,49 @@ useEffect(() => {
   };
 }, []);
 
-// RETORNO DO LOGIN GOOGLE PARA O APLICATIVO ANDROID
+// RETORNO DE LOGIN GOOGLE E RECUPERAÇÃO DE SENHA NO ANDROID
 useEffect(() => {
-  const completeGoogleLogin = async (incomingUrl) => {
+  const completeNativeAuth = async (incomingUrl) => {
     if (!incomingUrl || !incomingUrl.startsWith('muvora://google-auth')) return;
     try {
+      const query = incomingUrl.includes('?') ? incomingUrl.split('?')[1].split('#')[0] : '';
       const fragment = incomingUrl.includes('#') ? incomingUrl.split('#')[1] : '';
-      const params = new URLSearchParams(fragment);
+      const params = new URLSearchParams([query, fragment].filter(Boolean).join('&'));
+      const type = params.get('type');
+      const code = params.get('code');
       const accessToken = params.get('access_token');
       const refreshToken = params.get('refresh_token');
+
+      // O Supabase retorna ao mesmo deep link com type=recovery.
+      // Marcar o fluxo antes de trocar o código evita o redirecionamento para Início.
+      if (type === 'recovery') {
+        passwordRecoveryPending.current = true;
+        setPatternLocked(false);
+        setAuthFeedback(null);
+        setAuthNewPassword('');
+        setAuthConfirmPassword('');
+        setPage('resetPassword');
+
+        if (code) {
+          const { error } = await supabase.auth.exchangeCodeForSession(code);
+          if (error) throw error;
+        } else if (accessToken && refreshToken) {
+          const { error } = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken
+          });
+          if (error) throw error;
+        } else {
+          throw new Error('O link de recuperação não trouxe uma sessão válida. Solicite um novo e-mail.');
+        }
+
+        setPage('resetPassword');
+        Alert.alert('Recuperação de senha', 'Agora crie uma nova senha para sua conta MUVORA.');
+        return;
+      }
+
+      // Fluxo normal do login Google no Android.
       if (!accessToken || !refreshToken) {
-        const query = incomingUrl.includes('?') ? incomingUrl.split('?')[1].split('#')[0] : '';
-        const code = new URLSearchParams(query).get('code');
         if (code) {
           const { error } = await supabase.auth.exchangeCodeForSession(code);
           if (error) throw error;
@@ -645,16 +676,23 @@ useEffect(() => {
         }
         throw new Error('O Google não retornou uma sessão válida. Tente novamente.');
       }
-      const { error } = await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
+      const { error } = await supabase.auth.setSession({
+        access_token: accessToken,
+        refresh_token: refreshToken
+      });
       if (error) throw error;
       clearGoogleOAuthPending();
     } catch (error) {
       clearGoogleOAuthPending();
-      Alert.alert('Não foi possível entrar com Google', error?.message || 'Tente novamente.');
+      Alert.alert(
+        'Não foi possível concluir a autenticação',
+        error?.message || 'Abra novamente o link e tente outra vez.'
+      );
     }
   };
-  Linking.getInitialURL().then(completeGoogleLogin).catch(() => {});
-  const subscription = Linking.addEventListener('url', ({ url }) => completeGoogleLogin(url));
+
+  Linking.getInitialURL().then(completeNativeAuth).catch(() => {});
+  const subscription = Linking.addEventListener('url', ({ url }) => completeNativeAuth(url));
   return () => subscription.remove();
 }, []);
 
@@ -825,7 +863,7 @@ async function handlePasswordRecovery() {
       {
         redirectTo: Platform.OS === 'web' && typeof window !== 'undefined'
           ? window.location.origin + '/'
-          : 'https://muvora-web.pages.dev/'
+          : 'muvora://google-auth'
       }
     );
 
