@@ -927,7 +927,7 @@ async function handlePasswordRecovery() {
       authEmail.trim().toLowerCase(),
       {
         redirectTo: Platform.OS === 'web' && typeof window !== 'undefined'
-          ? window.location.origin + '/'
+          ? window.location.origin + '/?type=recovery'
           : 'muvora://google-auth'
       }
     );
