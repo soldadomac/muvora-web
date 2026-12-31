@@ -681,7 +681,7 @@ async function handleGoogleLogin() {
       : 'muvora://google-auth';
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo, skipBrowserRedirect: !isWeb, queryParams: { prompt: 'select_account' } }
+      options: { redirectTo, skipBrowserRedirect: !isWeb, scopes: 'openid email profile', queryParams: { prompt: 'select_account' } }
     });
     if (error) throw error;
     if (!isWeb && data?.url) await Linking.openURL(data.url);
