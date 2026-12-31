@@ -10,6 +10,7 @@ on:
       - "muvora-projeto/muvora-novo/assets/**"
       - "muvora-projeto/muvora-novo/package.json"
       - "muvora-projeto/muvora-novo/package-lock.json"
+      - ".github/workflows/muvora-ota.yml"
   workflow_dispatch:
 
 jobs:
