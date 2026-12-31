@@ -501,6 +501,7 @@ const [authFeedback, setAuthFeedback] = useState(null);
 const googleOAuthPending = useRef(false);
 const passwordRecoveryPending = useRef(false);
 const passwordRecoveryCompleted = useRef(false);
+const initialRecoveryCheckPending = useRef(true);
 const googleOAuthTimeout = useRef(null);
 const clearGoogleOAuthPending = () => {
   googleOAuthPending.current = false;
@@ -666,6 +667,7 @@ useEffect(() => {
           }
           applyInitialPatternLock(sessionUser);
         }
+        initialRecoveryCheckPending.current = false;
         setAuthLoading(false);
       }).catch(error => {
         console.log('Não foi possível verificar o estado da recuperação:', error?.message);
@@ -675,6 +677,7 @@ useEffect(() => {
             setAuthUser(null);
             supabase.auth.signOut({ scope: 'local' }).catch(() => {});
           }
+          initialRecoveryCheckPending.current = false;
           setAuthLoading(false);
         }
       });
@@ -699,7 +702,7 @@ useEffect(() => {
       setPatternLocked(false);
     }
 
-    setAuthLoading(false);
+    if (!initialRecoveryCheckPending.current) setAuthLoading(false);
   });
 
   async function checkSession() {
@@ -5956,8 +5959,12 @@ async function handleLogoPress() {
       setAuthFeedback(null);
       const { error } = await supabase.auth.updateUser({ password: authNewPassword });
       if (error) throw error;
-      await AsyncStorage.setItem(PASSWORD_RECOVERY_STORAGE_KEY, 'completed');
-      await AsyncStorage.removeItem(PASSWORD_RECOVERY_STORAGE_KEY);
+      await AsyncStorage.setItem(PASSWORD_RECOVERY_STORAGE_KEY, 'completed').catch(error =>
+        console.log('Não foi possível marcar a recuperação como concluída:', error?.message)
+      );
+      await AsyncStorage.removeItem(PASSWORD_RECOVERY_STORAGE_KEY).catch(error =>
+        console.log('Não foi possível limpar o estado da recuperação:', error?.message)
+      );
       setAuthNewPassword('');
       setAuthConfirmPassword('');
       passwordRecoveryPending.current = false;
