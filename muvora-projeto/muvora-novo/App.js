@@ -494,6 +494,14 @@ const [profilePhotoUploading, setProfilePhotoUploading] = useState(false);
 const [authNewPassword, setAuthNewPassword] = useState('');
 const [authConfirmPassword, setAuthConfirmPassword] = useState('');
 const [authFeedback, setAuthFeedback] = useState(null);
+// Evita que o retorno do OAuth do Google seja interpretado como recuperação de senha.
+const googleOAuthPending = useRef(false);
+const googleOAuthTimeout = useRef(null);
+const clearGoogleOAuthPending = () => {
+  googleOAuthPending.current = false;
+  if (googleOAuthTimeout.current) clearTimeout(googleOAuthTimeout.current);
+  googleOAuthTimeout.current = null;
+};
 // VERIFICAR SESSÃO E MONITORAR LOGIN (EVITA CONDIÇÃO DE CORRIDA)
 useEffect(() => {
   let mounted = true;
@@ -575,13 +583,16 @@ useEffect(() => {
         if (code) {
           const { error } = await supabase.auth.exchangeCodeForSession(code);
           if (error) throw error;
+          clearGoogleOAuthPending();
           return;
         }
         throw new Error('O Google não retornou uma sessão válida. Tente novamente.');
       }
       const { error } = await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
       if (error) throw error;
+      clearGoogleOAuthPending();
     } catch (error) {
+      clearGoogleOAuthPending();
       Alert.alert('Não foi possível entrar com Google', error?.message || 'Tente novamente.');
     }
   };
@@ -675,6 +686,10 @@ async function handleLogin() {
 async function handleGoogleLogin() {
   try {
     setAuthLoading(true);
+    googleOAuthPending.current = true;
+    if (googleOAuthTimeout.current) clearTimeout(googleOAuthTimeout.current);
+    // Se o usuário cancelar o Google, libera a recuperação de senha após 2 minutos.
+    googleOAuthTimeout.current = setTimeout(clearGoogleOAuthPending, 120000);
     const isWeb = Platform.OS === 'web';
     const redirectTo = isWeb
       ? 'https://teste-muvora-negocios.muvora-web.pages.dev/'
@@ -1341,7 +1356,7 @@ async function handleLogout() {
     let active = true;
 
     async function handleRecoveryUrl(url) {
-      if (!url) return;
+      if (!url || url.startsWith('muvora://google-auth') || googleOAuthPending.current) return;
       try {
         const queryPart = url.includes('?') ? url.split('?')[1].split('#')[0] : '';
         const hashPart = url.includes('#') ? url.split('#')[1] : '';
