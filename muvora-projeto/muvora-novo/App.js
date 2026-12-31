@@ -7988,3 +7988,5 @@ const styles = StyleSheet.create({
 });
 
 // OTA: fluxo de recuperação só abre para type=recovery.
+
+// OTA sync trigger: use the approved Web Teste source without functional changes.
