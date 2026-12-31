@@ -7168,6 +7168,12 @@ async function handleLogoPress() {
     );
   }
 
+  // A recuperação de senha é uma sessão temporária: mostrar a tela de redefinição
+  // mesmo sem authUser, pois essa sessão nunca deve liberar a área autenticada.
+  if (page === 'resetPassword' && passwordRecoveryPending.current) {
+    return renderAccountPasswordReset();
+  }
+
   // TELA DE ENTRADA RÁPIDA — BIOMETRIA, PADRÃO OU SENHA
   if (authUser && patternLocked && !publicBookingSlug) {
     return (
