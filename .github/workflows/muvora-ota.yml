@@ -1,0 +1,37 @@
+name: MUVORA Teste - Publicar atualização OTA
+
+on:
+  push:
+    branches:
+      - teste-muvora-negocios
+    paths:
+      - "muvora-projeto/muvora-novo/App.js"
+      - "muvora-projeto/muvora-novo/components/**"
+      - "muvora-projeto/muvora-novo/assets/**"
+      - "muvora-projeto/muvora-novo/package.json"
+      - "muvora-projeto/muvora-novo/package-lock.json"
+  workflow_dispatch:
+
+jobs:
+  publish:
+    name: Publicar atualização OTA no canal de teste
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: muvora-projeto/muvora-novo
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar dependências
+        run: npm ci --no-audit --no-fund
+
+      - name: Publicar atualização OTA
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: npx eas-cli@latest update --channel preview --message "Atualização automática do ambiente de teste" --non-interactive
