@@ -1,5 +1,7 @@
 name: MUVORA Teste - Build inicial com OTA
 
+# Rebuild completo do APK de teste usando a configuracao atual aprovada.
+
 on:
   push:
     branches:
