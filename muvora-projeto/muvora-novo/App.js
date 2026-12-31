@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, TextInput, ScrollView, Pressable,
-  StyleSheet, SafeAreaView, StatusBar, Alert, Image, Linking, Platform
+  StyleSheet, SafeAreaView, StatusBar, Alert, Image, Linking, Platform, BackHandler
 } from 'react-native';
 
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { supabase } from './Supabase.js';
+import BusinessBooking from './BusinessBooking';
 
 const C = {
   bg: '#101820', card: '#1C2A34', border: '#2B3B46',
@@ -126,6 +127,12 @@ const groups = [
   { id: 'travel', name: 'Viagens', icon: '✈️', desc: 'Destinos, hotéis e passeios' },
   { id: 'community', name: 'Comunidade', icon: '👥', desc: 'Pessoas, grupos e publicações' },
   { id: 'wallet', name: 'Carteira', icon: '💳', desc: 'Pagamentos e movimentações' }
+];
+
+const businessTypes = [
+  'Barbearia', 'Salão de beleza', 'Clínica', 'Estética',
+  'Manicure e pedicure', 'Oficina mecânica', 'Lavagem automotiva',
+  'Academia', 'Restaurante', 'Loja', 'Prestador de serviços', 'Outro'
 ];
 
 const marketplaceCategories = [
@@ -466,6 +473,7 @@ const moduleCategoryIcons = {
 export default function App() {
 // AUTENTICAÇÃO GLOBAL MUVORA
 const [authUser, setAuthUser] = useState(null);
+const [publicBookingSlug, setPublicBookingSlug] = useState('');
 const [authLoading, setAuthLoading] = useState(true);
 const [authMode, setAuthMode] = useState('login');
 const [authEmail, setAuthEmail] = useState('');
@@ -486,6 +494,130 @@ const [profilePhotoUploading, setProfilePhotoUploading] = useState(false);
 const [authNewPassword, setAuthNewPassword] = useState('');
 const [authConfirmPassword, setAuthConfirmPassword] = useState('');
 const [authFeedback, setAuthFeedback] = useState(null);
+// Evita que o retorno do OAuth do Google seja interpretado como recuperação de senha.
+const googleOAuthPending = useRef(false);
+const passwordRecoveryPending = useRef(false);
+const passwordRecoveryCompleted = useRef(false);
+const googleOAuthTimeout = useRef(null);
+const clearGoogleOAuthPending = () => {
+  googleOAuthPending.current = false;
+  if (googleOAuthTimeout.current) clearTimeout(googleOAuthTimeout.current);
+  googleOAuthTimeout.current = null;
+};
+// RETORNO OAUTH WEB GOOGLE E RECUPERAÇÃO DE SENHA - TROCAR CODE PKCE
+useEffect(() => {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+
+  const callbackUrl = new URL(window.location.href);
+  const hashParams = new URLSearchParams(callbackUrl.hash.replace(/^#/, ''));
+  const recoveryType = callbackUrl.searchParams.get('type') || hashParams.get('type');
+  const oauthError = callbackUrl.searchParams.get('error_description') ||
+    callbackUrl.searchParams.get('error') ||
+    hashParams.get('error_description') ||
+    hashParams.get('error');
+  const code = callbackUrl.searchParams.get('code') || hashParams.get('code');
+  const accessToken = hashParams.get('access_token');
+  const refreshToken = hashParams.get('refresh_token');
+
+  let active = true;
+
+  // Mesmo fluxo validado no Android: marcar a recuperação ANTES de criar a sessão,
+  // para o evento SIGNED_IN não mandar o usuário de volta para Início/Login.
+  if (recoveryType === 'recovery') {
+    passwordRecoveryPending.current = true;
+    passwordRecoveryCompleted.current = false;
+    setPatternLocked(false);
+    setAuthFeedback(null);
+    setAuthNewPassword('');
+    setAuthConfirmPassword('');
+    setPage('resetPassword');
+
+    const finishRecovery = async () => {
+      try {
+        setAuthLoading(true);
+        if (oauthError) throw new Error(oauthError);
+
+        if (code) {
+          const { error } = await supabase.auth.exchangeCodeForSession(code);
+          if (error) throw error;
+        } else if (accessToken && refreshToken) {
+          const { error } = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken
+          });
+          if (error) throw error;
+        } else {
+          throw new Error('O link de recuperação não trouxe uma sessão válida. Solicite um novo e-mail.');
+        }
+
+        if (!active) return;
+        setPage('resetPassword');
+
+        // Remove o código de uso único e os parâmetros de recuperação do endereço.
+        callbackUrl.searchParams.delete('code');
+        callbackUrl.searchParams.delete('type');
+        callbackUrl.searchParams.delete('token_hash');
+        callbackUrl.searchParams.delete('error');
+        callbackUrl.searchParams.delete('error_description');
+        window.history.replaceState(
+          {}, document.title,
+          callbackUrl.pathname + callbackUrl.search
+        );
+      } catch (error) {
+        if (active) {
+          console.log('Erro no retorno de recuperação de senha:', error?.message);
+          setPage('resetPassword');
+          setAuthFeedback({
+            type: 'error',
+            title: 'Não foi possível abrir a recuperação',
+            message: error?.message || 'Solicite um novo e-mail de recuperação e tente novamente.'
+          });
+        }
+      } finally {
+        if (active) setAuthLoading(false);
+      }
+    };
+
+    finishRecovery();
+    return () => { active = false; };
+  }
+
+  // Fluxo normal do login Google na web.
+  if (!code && !oauthError) return;
+
+  const finishOAuth = async () => {
+    try {
+      setAuthLoading(true);
+      if (oauthError) throw new Error(oauthError);
+
+      const { error } = await supabase.auth.exchangeCodeForSession(code);
+      if (error) throw error;
+      clearGoogleOAuthPending();
+
+      callbackUrl.searchParams.delete('code');
+      callbackUrl.searchParams.delete('state');
+      window.history.replaceState(
+        {},
+        document.title,
+        callbackUrl.pathname + callbackUrl.search + callbackUrl.hash
+      );
+    } catch (error) {
+      if (active) {
+        console.log('Erro no retorno OAuth do Google:', error?.message);
+        Alert.alert(
+          'Não foi possível concluir o login',
+          error?.message || 'O Google autorizou a conta, mas o retorno ao MUVORA falhou. Tente novamente.'
+        );
+      }
+    } finally {
+      if (active) setAuthLoading(false);
+    }
+  };
+
+  finishOAuth();
+  return () => { active = false; };
+}, []);
+
 // VERIFICAR SESSÃO E MONITORAR LOGIN (EVITA CONDIÇÃO DE CORRIDA)
 useEffect(() => {
   let mounted = true;
@@ -515,10 +647,19 @@ useEffect(() => {
 
     if (event === 'INITIAL_SESSION') {
       applyInitialPatternLock(sessionUser);
+    } else if (event === 'PASSWORD_RECOVERY') {
+      passwordRecoveryPending.current = true;
+      passwordRecoveryCompleted.current = false;
+      setPatternLocked(false);
+      setPage('resetPassword');
     } else if (event === 'SIGNED_IN') {
       setPatternLocked(false);
-      setPage('home');
-      setActiveTab('Início');
+      // A troca do código de recuperação também autentica a sessão.
+      // Não redirecionar para a tela inicial durante esse fluxo.
+      if (!passwordRecoveryPending.current) {
+        setPage('home');
+        setActiveTab('Início');
+      }
     } else if (!sessionUser) {
       setPatternLocked(false);
     }
@@ -550,6 +691,85 @@ useEffect(() => {
     mounted = false;
     subscription.unsubscribe();
   };
+}, []);
+
+// RETORNO DE LOGIN GOOGLE E RECUPERAÇÃO DE SENHA NO ANDROID
+useEffect(() => {
+  const completeNativeAuth = async (incomingUrl) => {
+    if (!incomingUrl || !incomingUrl.startsWith('muvora://google-auth')) return;
+    try {
+      const query = incomingUrl.includes('?') ? incomingUrl.split('?')[1].split('#')[0] : '';
+      const fragment = incomingUrl.includes('#') ? incomingUrl.split('#')[1] : '';
+      const params = new URLSearchParams([query, fragment].filter(Boolean).join('&'));
+      const type = params.get('type');
+      const code = params.get('code');
+      const accessToken = params.get('access_token');
+      const refreshToken = params.get('refresh_token');
+
+      // O Supabase retorna ao mesmo deep link com type=recovery.
+      // Marcar o fluxo antes de trocar o código evita o redirecionamento para Início.
+      if (type === 'recovery') {
+        passwordRecoveryPending.current = true;
+        passwordRecoveryCompleted.current = false;
+        setPatternLocked(false);
+        setAuthFeedback(null);
+        setAuthNewPassword('');
+        setAuthConfirmPassword('');
+        setPage('resetPassword');
+
+        if (code) {
+          const { error } = await supabase.auth.exchangeCodeForSession(code);
+          if (error) throw error;
+        } else if (accessToken && refreshToken) {
+          const { error } = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken
+          });
+          if (error) throw error;
+        } else {
+          throw new Error('O link de recuperação não trouxe uma sessão válida. Solicite um novo e-mail.');
+        }
+
+        setPage('resetPassword');
+        Alert.alert('Recuperação de senha', 'Agora crie uma nova senha para sua conta MUVORA.');
+        return;
+      }
+
+      // Fluxo normal do login Google no Android.
+      if (!accessToken || !refreshToken) {
+        if (code) {
+          const { error } = await supabase.auth.exchangeCodeForSession(code);
+          if (error) throw error;
+          clearGoogleOAuthPending();
+          return;
+        }
+        throw new Error('O Google não retornou uma sessão válida. Tente novamente.');
+      }
+      const { error } = await supabase.auth.setSession({
+        access_token: accessToken,
+        refresh_token: refreshToken
+      });
+      if (error) throw error;
+      clearGoogleOAuthPending();
+    } catch (error) {
+      clearGoogleOAuthPending();
+      Alert.alert(
+        'Não foi possível concluir a autenticação',
+        error?.message || 'Abra novamente o link e tente outra vez.'
+      );
+    }
+  };
+
+  Linking.getInitialURL().then(completeNativeAuth).catch(() => {});
+  const subscription = Linking.addEventListener('url', ({ url }) => completeNativeAuth(url));
+  return () => subscription.remove();
+}, []);
+
+// Detectar links públicos /agendar/slug sem exigir autenticação
+useEffect(() => {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+  const match = window.location.pathname.match(/\/agendar\/([^/]+)/i);
+  if (match?.[1]) setPublicBookingSlug(decodeURIComponent(match[1]).toLowerCase());
 }, []);
 
 // CARREGAR E GARANTIR O PERFIL DO USUÁRIO
@@ -626,6 +846,31 @@ async function handleLogin() {
   }
 }
 
+// ENTRAR / CADASTRAR COM GOOGLE
+async function handleGoogleLogin() {
+  try {
+    setAuthLoading(true);
+    googleOAuthPending.current = true;
+    if (googleOAuthTimeout.current) clearTimeout(googleOAuthTimeout.current);
+    // Se o usuário cancelar o Google, libera a recuperação de senha após 2 minutos.
+    googleOAuthTimeout.current = setTimeout(clearGoogleOAuthPending, 120000);
+    const isWeb = Platform.OS === 'web';
+    const redirectTo = isWeb && typeof window !== 'undefined'
+      ? window.location.origin + '/'
+      : 'muvora://google-auth';
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo, skipBrowserRedirect: !isWeb, scopes: 'openid email profile', queryParams: { prompt: 'select_account' } }
+    });
+    if (error) throw error;
+    if (!isWeb && data?.url) await Linking.openURL(data.url);
+  } catch (error) {
+    Alert.alert('Login com Google', error?.message || 'Não foi possível iniciar o acesso com Google.');
+  } finally {
+    setAuthLoading(false);
+  }
+}
+
 // CRIAR CONTA
 async function handleRegister() {
   if (!authName.trim() || !authEmail.trim() || !authPassword) {
@@ -685,7 +930,9 @@ async function handlePasswordRecovery() {
     const { error } = await supabase.auth.resetPasswordForEmail(
       authEmail.trim().toLowerCase(),
       {
-        redirectTo: 'https://muvora-web.pages.dev'
+        redirectTo: Platform.OS === 'web' && typeof window !== 'undefined'
+          ? window.location.origin + '/?type=recovery'
+          : 'muvora://google-auth'
       }
     );
 
@@ -928,11 +1175,81 @@ async function handleLogout() {
 }
 
   const [statusBanco, setStatusBanco] = useState('Verificando conexão...');
+  const [businessLogoBusy, setBusinessLogoBusy] = useState(false);
   const [page, setPage] = useState('home');
+
+  // Se a pessoa abandonar a tela de redefinição sem salvar a senha,
+  // cancelar automaticamente a sessão temporária de recuperação.
+  useEffect(() => {
+    if (page !== 'resetPassword' || !passwordRecoveryPending.current || passwordRecoveryCompleted.current) return;
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.history.pushState({ muvoraPasswordRecovery: true }, '', window.location.href);
+      const onBack = () => { cancelPasswordRecoveryAutomatically(); };
+      const onPageHide = () => {
+        if (passwordRecoveryPending.current && !passwordRecoveryCompleted.current) {
+          supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+        }
+      };
+      window.addEventListener('popstate', onBack);
+      window.addEventListener('pagehide', onPageHide);
+      return () => {
+        window.removeEventListener('popstate', onBack);
+        window.removeEventListener('pagehide', onPageHide);
+      };
+    }
+
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      cancelPasswordRecoveryAutomatically();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [page]);
+
   const [activeTab, setActiveTab] = useState('Início');
   const [selectedGroup, setSelectedGroup] = useState(null);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedModuleCategory, setSelectedModuleCategory] = useState('');
+  const [myBusinesses, setMyBusinesses] = useState([]);
+  const [selectedBusiness, setSelectedBusiness] = useState(null);
+  const [businessSaving, setBusinessSaving] = useState(false);
+  const [businessHoursFeedback, setBusinessHoursFeedback] = useState('');
+  const [isGettingBusinessLocation, setIsGettingBusinessLocation] = useState(false);
+  const [businessForm, setBusinessForm] = useState({
+    business_type: 'Barbearia', name: '', contact_phone: '',
+    street_address: '', address_number: '', neighborhood: '', postal_code: '',
+    city: '', state: '', description: '', gps_latitude: null, gps_longitude: null
+  });
+  const [businessManagerLoading, setBusinessManagerLoading] = useState(false);
+  const [businessStaff, setBusinessStaff] = useState([]);
+  const [businessServices, setBusinessServices] = useState([]);
+  const [businessHours, setBusinessHours] = useState([]);
+  const [businessExceptions, setBusinessExceptions] = useState([]);
+  const [businessInventory, setBusinessInventory] = useState([]);
+  const [businessAppointments, setBusinessAppointments] = useState([]);
+  const [businessScheduleBlocks, setBusinessScheduleBlocks] = useState([]);
+  const [businessAgendaDate, setBusinessAgendaDate] = useState(() => {
+    const now = new Date();
+    return [now.getFullYear(), String(now.getMonth()+1).padStart(2,'0'), String(now.getDate()).padStart(2,'0')].join('-');
+  });
+  const [businessAgendaDateInput, setBusinessAgendaDateInput] = useState(() => {
+    const now = new Date();
+    return String(now.getDate()).padStart(2,'0') + '/' + String(now.getMonth()+1).padStart(2,'0') + '/' + now.getFullYear();
+  });
+  const [businessAddressForm, setBusinessAddressForm] = useState({});
+  const [businessStaffForm, setBusinessStaffForm] = useState({ full_name: '', role_title: '' });
+  const [businessServiceForm, setBusinessServiceForm] = useState({ name: '', description: '', price: '', duration_minutes: '45' });
+  const [businessExceptionForm, setBusinessExceptionForm] = useState({ exception_date: '', title: '', is_closed: true, opens_at: '09:00', closes_at: '18:00' });
+  const [businessInventoryForm, setBusinessInventoryForm] = useState({ name: '', description: '', quantity: '0', unit: 'unidade', sale_price: '', low_stock_threshold: '0' });
+  const [businessHoursDraft, setBusinessHoursDraft] = useState([
+    { weekday: 0, label: 'Domingo', is_day_off: true, opens_at: '09:00', closes_at: '18:00', break_starts_at: '', break_ends_at: '' },
+    { weekday: 1, label: 'Segunda-feira', is_day_off: false, opens_at: '09:00', closes_at: '18:00', break_starts_at: '12:00', break_ends_at: '13:00' },
+    { weekday: 2, label: 'Terça-feira', is_day_off: false, opens_at: '09:00', closes_at: '18:00', break_starts_at: '12:00', break_ends_at: '13:00' },
+    { weekday: 3, label: 'Quarta-feira', is_day_off: false, opens_at: '09:00', closes_at: '18:00', break_starts_at: '12:00', break_ends_at: '13:00' },
+    { weekday: 4, label: 'Quinta-feira', is_day_off: false, opens_at: '09:00', closes_at: '18:00', break_starts_at: '12:00', break_ends_at: '13:00' },
+    { weekday: 5, label: 'Sexta-feira', is_day_off: false, opens_at: '09:00', closes_at: '18:00', break_starts_at: '12:00', break_ends_at: '13:00' },
+    { weekday: 6, label: 'Sábado', is_day_off: false, opens_at: '09:00', closes_at: '13:00', break_starts_at: '', break_ends_at: '' }
+  ]);
 
   const [search, setSearch] = useState('');
   const [sellerType, setSellerType] = useState('Pessoa física');
@@ -942,6 +1259,25 @@ async function handleLogout() {
   const [editingListing, setEditingListing] = useState(null);
   const [savingListing, setSavingListing] = useState(false);
   const [premiumListingIds, setPremiumListingIds] = useState([]);
+
+
+  useEffect(() => {
+    if (page !== 'businessDashboard' || !selectedBusiness?.id) return;
+    const storeId = selectedBusiness.id;
+    const refreshAgenda = async () => {
+      const [appointments, blocks] = await Promise.all([
+        supabase.from('business_appointments').select('*').eq('store_id', storeId).in('status', ['pending','confirmed']).gte('ends_at', new Date().toISOString()).order('starts_at').limit(200),
+        supabase.from('business_schedule_blocks').select('*').eq('store_id', storeId).gte('ends_at', new Date().toISOString()).order('starts_at').limit(300)
+      ]);
+      if (!appointments.error) setBusinessAppointments(appointments.data || []);
+      if (!blocks.error) setBusinessScheduleBlocks(blocks.data || []);
+    };
+    const channel = supabase.channel('business-agenda-' + storeId)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'business_appointments', filter: 'store_id=eq.' + storeId }, refreshAgenda)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'business_schedule_blocks', filter: 'store_id=eq.' + storeId }, refreshAgenda)
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [page, selectedBusiness?.id]);
 
   // Somente campanhas com pagamento confirmado e período ativo entram nos destaques.
   useEffect(() => {
@@ -1212,11 +1548,23 @@ async function handleLogout() {
   // Detecta o retorno do link de recuperação enviado pelo Supabase.
   // O Expo Go entrega o endereço ao aplicativo por meio do Linking.
   useEffect(() => {
+    // A recuperação de senha está configurada para abrir o site HTTPS.
+    // Não processar links de recuperação dentro do app nativo evita que
+    // um link antigo seja confundido com o retorno atual do login Google.
+    if (Platform.OS !== 'web') return;
+
     let active = true;
 
     async function handleRecoveryUrl(url) {
       if (!url) return;
       try {
+        const parsedUrl = new URL(url);
+        const isMuvoraPagesHost =
+          parsedUrl.protocol === 'https:' &&
+          (parsedUrl.hostname === 'muvora-web.pages.dev' ||
+            parsedUrl.hostname.endsWith('.muvora-web.pages.dev'));
+        if (!isMuvoraPagesHost) return;
+
         const queryPart = url.includes('?') ? url.split('?')[1].split('#')[0] : '';
         const hashPart = url.includes('#') ? url.split('#')[1] : '';
         const params = new URLSearchParams([queryPart, hashPart].filter(Boolean).join('&'));
@@ -1224,61 +1572,56 @@ async function handleLogout() {
         const refreshToken = params.get('refresh_token');
         const code = params.get('code');
         const type = params.get('type');
+        if (googleOAuthPending.current && type !== 'recovery') return;
 
-        if (code) {
-          const { error } = await supabase.auth.exchangeCodeForSession(code);
-          if (error) throw error;
-        } else if (accessToken && refreshToken) {
-          const { error } = await supabase.auth.setSession({
-            access_token: accessToken,
-            refresh_token: refreshToken
-          });
-          if (error) throw error;
-        }
-
-        if (active && (type === 'recovery' || accessToken || code)) {
-          const isTravelRecovery = params.get('flow') === 'travel';
-          if (isTravelRecovery) {
-            setTravelRecoveryMode(true);
-            setPage('group');
-            setSelectedGroup(groups.find(item => item.id === 'travel'));
-            setSelectedModuleCategory('');
-            setActiveTab('Buscar');
+        // Só processa tokens quando o link declara explicitamente recuperação.
+        // Links de login (incluindo Google OAuth) são tratados pelo fluxo próprio.
+        // A recuperação da conta principal é processada exclusivamente pelo
+        // callback global no início do App. Aqui tratamos somente a recuperação
+        // independente do módulo Viagens, evitando trocar o mesmo código PKCE
+        // duas vezes e criar estados/mensagens incorretos.
+        if (active && type === 'recovery' && params.get('flow') === 'travel') {
+          if (code) {
+            const { error } = await supabase.auth.exchangeCodeForSession(code);
+            if (error) throw error;
+          } else if (accessToken && refreshToken) {
+            const { error } = await supabase.auth.setSession({
+              access_token: accessToken,
+              refresh_token: refreshToken
+            });
+            if (error) throw error;
           } else {
-            setPage('resetPassword');
-            setAuthNewPassword('');
-            setAuthConfirmPassword('');
-            Alert.alert('Recuperação de senha', 'Agora crie uma nova senha para sua conta MUVORA.');
+            throw new Error('O link de recuperação não trouxe uma sessão válida. Solicite um novo e-mail.');
           }
+
+          setTravelRecoveryMode(true);
+          setPage('group');
+          setSelectedGroup(groups.find(item => item.id === 'travel'));
+          setSelectedModuleCategory('');
+          setActiveTab('Buscar');
         }
       } catch (error) {
         if (active) Alert.alert('Link de recuperação', error?.message || 'Não foi possível validar o link. Solicite um novo e-mail.');
       }
     }
 
-    Linking.getInitialURL().then(handleRecoveryUrl).catch(() => {});
+    // Compatível com o domínio oficial e com os aliases de teste/desenvolvimento.
+    // A recuperação é validada no navegador antes de trocar a senha.
+    // Este fluxo também aceita os links de prévia do Cloudflare Pages.
+    // No navegador, lê o endereço atual diretamente para não depender
+    // do comportamento do Linking na abertura inicial da página.
+    if (typeof window !== 'undefined') {
+      handleRecoveryUrl(window.location.href);
+    }
     const linkSubscription = Linking.addEventListener('url', event => handleRecoveryUrl(event.url));
-    const authSubscription = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'PASSWORD_RECOVERY' && active) {
-        const isTravelRecovery = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('flow') === 'travel';
-        if (isTravelRecovery) {
-          setTravelRecoveryMode(true);
-          setPage('group');
-          setSelectedGroup(groups.find(item => item.id === 'travel'));
-          setSelectedModuleCategory('');
-          setActiveTab('Buscar');
-        } else {
-          setPage('resetPassword');
-          setAuthNewPassword('');
-          setAuthConfirmPassword('');
-        }
-      }
-    });
+    // A tela de recuperação é aberta exclusivamente pelo deep link
+    // que contém type=recovery, validado em handleRecoveryUrl acima.
+    // Não reagimos ao evento global PASSWORD_RECOVERY: ele pode ser emitido
+    // durante a restauração de sessão OAuth e confundir o login com recuperação.
 
     return () => {
       active = false;
       linkSubscription?.remove?.();
-      authSubscription?.data?.subscription?.unsubscribe?.();
     };
   }, []);
 
@@ -3027,6 +3370,16 @@ async function handleLogoPress() {
           onChangeText={setSearch}
         />
 
+        <Pressable
+          onPress={openBusinessHub}
+          style={{ backgroundColor: '#173D3A', borderWidth: 1, borderColor: C.green, borderRadius: 18, padding: 18, marginBottom: 20 }}
+        >
+          <Text style={{ color: C.green, fontSize: 11, fontWeight: '900', letterSpacing: 1 }}>PARA EMPRESAS E PROFISSIONAIS</Text>
+          <Text style={{ color: C.white, fontSize: 21, fontWeight: '900', marginTop: 8 }}>🏢 MUVORA NEGÓCIOS</Text>
+          <Text style={{ color: '#D2E5E2', fontSize: 12, lineHeight: 18, marginTop: 6 }}>Crie o espaço da sua empresa, organize seus serviços e fique mais perto dos seus clientes.</Text>
+          <Text style={{ color: C.green, fontWeight: '900', marginTop: 13 }}>Conhecer e cadastrar meu negócio →</Text>
+        </Pressable>
+
         <View style={styles.banner}>
           <Text style={styles.bannerEyebrow}>MUVORA</Text>
           <Text style={styles.bannerTitle}>Tudo se encontra aqui.</Text>
@@ -4328,7 +4681,9 @@ async function handleLogoPress() {
     try {
       setTravelSaving(true);
       const { error } = await supabase.auth.resetPasswordForEmail(travelAuthEmail.trim(), {
-        redirectTo: 'https://muvora-web.pages.dev/?flow=travel'
+        redirectTo: (Platform.OS === 'web' && typeof window !== 'undefined'
+          ? window.location.origin
+          : 'https://muvora-web.pages.dev') + '/?flow=travel'
       });
       if (error) throw error;
       Alert.alert('E-mail enviado', 'Confira sua caixa de entrada, Spam e Promoções. Abra o link para cadastrar uma nova senha.');
@@ -5567,6 +5922,8 @@ async function handleLogoPress() {
       if (error) throw error;
       setAuthNewPassword('');
       setAuthConfirmPassword('');
+      passwordRecoveryPending.current = false;
+      passwordRecoveryCompleted.current = true;
       setAuthFeedback({
         type: 'success',
         title: 'Senha alterada com sucesso!',
@@ -5580,6 +5937,27 @@ async function handleLogoPress() {
       });
     } finally {
       setAuthLoading(false);
+    }
+  }
+
+  async function cancelPasswordRecoveryAutomatically() {
+    if (!passwordRecoveryPending.current || passwordRecoveryCompleted.current) return;
+    passwordRecoveryPending.current = false;
+    try {
+      // Revoga a sessão temporária criada pelo link; não concede acesso à conta.
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch (error) {
+      console.log('Encerramento da recuperação abandonada:', error?.message);
+    } finally {
+      setAuthNewPassword('');
+      setAuthConfirmPassword('');
+      setAuthFeedback(null);
+      setPatternLocked(false);
+      setAuthMode('login');
+      setPage('login');
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
     }
   }
 
@@ -5609,7 +5987,7 @@ async function handleLogoPress() {
             </View>
           )}
 
-          {authFeedback?.type === 'success' ? (
+          {authFeedback?.type === 'success' && authFeedback?.title === 'Senha alterada com sucesso!' ? (
             <Pressable style={styles.primaryButton} onPress={() => { setAuthFeedback(null); setPage('home'); setActiveTab('Início'); }}>
               <Text style={styles.primaryButtonText}>CONTINUAR PARA A MUVORA</Text>
             </Pressable>
@@ -5784,7 +6162,886 @@ async function handleLogoPress() {
     );
   }
 
+  async function openBusinessHub() {
+    setPage('businessHub');
+    try {
+      const { data, error } = await supabase
+        .from('stores')
+        .select('id,name,business_type,city,state,status,created_at')
+        .eq('owner_id', authUser.id)
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      setMyBusinesses(data || []);
+    } catch (error) {
+      Alert.alert('Não foi possível carregar', error.message || 'Tente novamente.');
+    }
+  }
+
+  function updateBusinessForm(field, value) {
+    setBusinessForm(current => ({ ...current, [field]: value }));
+  }
+
+  async function getBusinessRegistrationLocation() {
+    setIsGettingBusinessLocation(true);
+    try {
+      // Mesmo fluxo já utilizado no Marketplace: GPS do aparelho + geocodificação reversa.
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status !== 'granted') {
+        throw new Error('Autorize a localização no navegador ou aparelho para preencher o endereço automaticamente.');
+      }
+
+      let position = null;
+      try {
+        position = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+          mayShowUserSettingsDialog: true
+        });
+      } catch (highAccuracyError) {
+        position = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+          mayShowUserSettingsDialog: true
+        });
+      }
+
+      const coords = {
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude
+      };
+
+      const normalizePlace = (address = {}) => ({
+        street: address.street || address.road || address.pedestrian || address.residential || address.name || '',
+        streetNumber: address.streetNumber || address.house_number || address.housenumber || '',
+        postalCode: address.postalCode || address.postcode || '',
+        district: address.district || address.neighbourhood || address.neighborhood || address.suburb || address.quarter || address.locality || '',
+        city: address.city || address.town || address.village || address.municipality || address.county || address.subregion || '',
+        region: address.region || address.state || address.state_district || '',
+        formattedAddress: address.formattedAddress || address.display_name || ''
+      });
+
+      let place = null;
+      try {
+        const nativePlaces = await Location.reverseGeocodeAsync(coords);
+        if (nativePlaces?.[0]) {
+          const candidate = normalizePlace(nativePlaces[0]);
+          if (candidate.street || candidate.city || candidate.district) place = candidate;
+        }
+      } catch (nativeGeocodeError) {
+        // Se o serviço nativo não retornar endereço, tenta os mesmos provedores do Marketplace.
+      }
+
+      const hasUsefulAddress = value =>
+        Boolean(value && (value.street || value.city || value.district || value.postalCode));
+
+      if (!hasUsefulAddress(place) || !place.city || !place.region) {
+        const providers = [
+          async () => {
+            const url = new URL('https://photon.komoot.io/reverse');
+            url.searchParams.set('lat', String(coords.latitude));
+            url.searchParams.set('lon', String(coords.longitude));
+            url.searchParams.set('lang', 'pt');
+            const response = await fetch(url.toString());
+            if (!response.ok) throw new Error('Photon indisponível');
+            const data = await response.json();
+            const p = data?.features?.[0]?.properties;
+            if (!p) return null;
+            return normalizePlace({
+              street: p.street || p.name,
+              streetNumber: p.housenumber,
+              postalCode: p.postcode,
+              district: p.district || p.suburb || p.locality,
+              city: p.city || p.town || p.village || p.county,
+              region: p.state,
+              formattedAddress: [
+                p.name, p.housenumber, p.street, p.district || p.suburb,
+                p.city || p.town || p.village, p.state, p.postcode, p.country
+              ].filter(Boolean).join(', ')
+            });
+          },
+          async () => {
+            const url = new URL('https://nominatim.openstreetmap.org/reverse');
+            url.searchParams.set('format', 'jsonv2');
+            url.searchParams.set('lat', String(coords.latitude));
+            url.searchParams.set('lon', String(coords.longitude));
+            url.searchParams.set('addressdetails', '1');
+            url.searchParams.set('accept-language', 'pt-BR');
+            const response = await fetch(url.toString(), {
+              headers: { Accept: 'application/json' }
+            });
+            if (!response.ok) throw new Error('Nominatim indisponível');
+            const data = await response.json();
+            if (!data?.address) return null;
+            return normalizePlace({
+              ...data.address,
+              formattedAddress: data.display_name
+            });
+          }
+        ];
+
+        for (const getProviderPlace of providers) {
+          try {
+            const candidate = await getProviderPlace();
+            if (hasUsefulAddress(candidate)) {
+              if (!place) place = candidate;
+              else {
+                place = Object.fromEntries(
+                  Object.keys(candidate).map(key => [
+                    key, place[key] || candidate[key] || ''
+                  ])
+                );
+              }
+              if (place.street && place.city && place.region) break;
+            }
+          } catch (providerError) {
+            // Tenta o próximo serviço de mapas.
+          }
+        }
+      }
+
+      if (!hasUsefulAddress(place)) {
+        throw new Error('As coordenadas foram localizadas, mas não foi possível identificar o endereço. Você pode preencher os campos manualmente.');
+      }
+
+      const formattedAddress = String(place.formattedAddress || '').trim();
+      const formattedParts = formattedAddress.split(',').map(part => part.trim()).filter(Boolean);
+      const formattedNumber = formattedParts.slice(1)
+        .map(part => part.match(/^(\d+[A-Za-z]?)\\b/)?.[1] || '')
+        .find(Boolean) || '';
+      const formattedZip = formattedAddress.match(/\\b\d{5}-?\d{3}\\b/)?.[0] || '';
+
+      const found = {
+        street_address: String(place.street || formattedParts[0] || '').trim(),
+        address_number: String(place.streetNumber || formattedNumber || '').trim(),
+        postal_code: String(place.postalCode || formattedZip || '').trim(),
+        neighborhood: String(place.district || '').trim(),
+        city: String(place.city || '').trim(),
+        state: String(place.region || '').trim()
+      };
+
+      setBusinessForm(current => ({
+        ...current,
+        street_address: current.street_address || found.street_address,
+        address_number: current.address_number || found.address_number,
+        postal_code: current.postal_code || found.postal_code,
+        neighborhood: current.neighborhood || found.neighborhood,
+        city: current.city || found.city,
+        state: current.state || found.state,
+        gps_latitude: coords.latitude,
+        gps_longitude: coords.longitude
+      }));
+
+      const missing = [
+        !found.street_address && 'rua',
+        !found.address_number && 'número',
+        !found.neighborhood && 'bairro',
+        !found.postal_code && 'CEP',
+        !found.city && 'cidade',
+        !found.state && 'estado'
+      ].filter(Boolean);
+
+      Alert.alert(
+        missing.length ? 'Localização parcial' : 'Localização encontrada',
+        (formattedAddress || 'Endereço identificado pelo GPS.') +
+          (missing.length
+            ? `\\n\\nNão foi possível identificar: ${missing.join(', ')}. Complete os campos que faltarem.`
+            : '\\n\\nEndereço preenchido. Confira os dados antes de cadastrar.')
+      );
+    } catch (error) {
+      Alert.alert('Não foi possível localizar', error?.message || 'Ative o GPS e tente novamente.');
+    } finally {
+      setIsGettingBusinessLocation(false);
+    }
+  }
+
+  async function handleCreateBusiness() {
+    if (!businessForm.name.trim()) {
+      Alert.alert('Informe o nome', 'Digite o nome da empresa ou do seu negócio.');
+      return;
+    }
+    if (!businessForm.city.trim() || !businessForm.state.trim()) {
+      Alert.alert('Informe a localização', 'Preencha cidade e estado para continuar.');
+      return;
+    }
+    setBusinessSaving(true);
+    try {
+      const { data, error } = await supabase
+        .from('stores')
+        .insert({
+          owner_id: authUser.id,
+          name: businessForm.name.trim(),
+          business_type: businessForm.business_type,
+          contact_phone: businessForm.contact_phone.trim() || null,
+          street_address: businessForm.street_address.trim() || null,
+          address_number: businessForm.address_number.trim() || null,
+          neighborhood: businessForm.neighborhood.trim() || null,
+          postal_code: businessForm.postal_code.trim() || null,
+          gps_latitude: businessForm.gps_latitude,
+          gps_longitude: businessForm.gps_longitude,
+          city: businessForm.city.trim(),
+          state: businessForm.state.trim().toUpperCase(),
+          description: businessForm.description.trim() || null,
+          public_slug: businessForm.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + Math.random().toString(36).slice(2, 7)
+        })
+        .select('id,name,business_type,city,state,status,created_at,public_slug,logo_url')
+        .single();
+      if (error) throw error;
+      setSelectedBusiness(data);
+      setMyBusinesses(current => [data, ...current]);
+      await openBusinessManagement(data);
+    } catch (error) {
+      Alert.alert('Não foi possível cadastrar', error.message || 'Verifique os dados e tente novamente.');
+    } finally {
+      setBusinessSaving(false);
+    }
+  }
+
+  function renderBusinessHub() {
+    return (
+      <>
+        {header('MUVORA Negócios', 'Sua empresa dentro do MUVORA')}
+        <View style={styles.banner}>
+          <Text style={styles.bannerEyebrow}>UM ESPAÇO PARA CRESCER</Text>
+          <Text style={styles.bannerTitle}>Seu negócio, conectado a novos clientes.</Text>
+          <Text style={styles.bannerText}>Gerencie serviços, equipe, horários, agendamentos, produtos e estoque sem sair do MUVORA.</Text>
+        </View>
+        <Text style={styles.sectionTitle}>O que você pode administrar</Text>
+        {[
+          ['📅', 'Agenda e agendamentos', 'Horários, reservas e disponibilidade.'],
+          ['👥', 'Equipe e profissionais', 'Cadastre sua equipe e organize escalas.'],
+          ['✂️', 'Serviços e preços', 'Mostre o que oferece e quanto custa.'],
+          ['📦', 'Produtos e estoque', 'Acompanhe quantidades e preços.']
+        ].map(item => (
+          <View key={item[1]} style={styles.groupCard}>
+            <Text style={styles.groupIcon}>{item[0]}</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.groupName}>{item[1]}</Text>
+              <Text style={styles.groupDescription}>{item[2]}</Text>
+            </View>
+          </View>
+        ))}
+        <Text style={styles.sectionTitle}>Meus negócios</Text>
+        {myBusinesses.length > 0 ? myBusinesses.map(business => (
+          <Pressable key={business.id} onPress={() => openBusinessManagement(business)} style={styles.groupCard}>
+            <Text style={styles.groupIcon}>🏢</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.groupName}>{business.name}</Text>
+              <Text style={styles.groupDescription}>{business.business_type || 'Negócio'} · {business.city || ''}/{business.state || ''}</Text>
+            </View>
+            <Text style={styles.arrow}>›</Text>
+          </Pressable>
+        )) : (
+          <View style={styles.emptyCategory}>
+            <Text style={styles.emptyCategoryIcon}>🏬</Text>
+            <Text style={styles.emptyCategoryTitle}>Você ainda não cadastrou um negócio</Text>
+            <Text style={styles.emptyCategoryText}>Crie seu espaço para começar a configurar sua empresa.</Text>
+          </View>
+        )}
+        <Pressable style={styles.primaryButton} onPress={() => setPage('businessRegister')}>
+          <Text style={styles.primaryButtonText}>＋ Cadastrar meu negócio</Text>
+        </Pressable>
+      </>
+    );
+  }
+
+  function renderBusinessRegistration() {
+    return (
+      <>
+        {header('Cadastrar negócio', 'Comece criando o espaço da sua empresa')}
+        <View style={{ backgroundColor: C.darkGreen, borderWidth: 1, borderColor: C.green, borderRadius: 15, padding: 15, marginBottom: 14 }}>
+          <Text style={{ color: C.white, fontSize: 14, fontWeight: '900', marginBottom: 6 }}>📍 Endereço da empresa</Text>
+          <Text style={{ color: '#C1E2DC', fontSize: 11, lineHeight: 17, marginBottom: 12 }}>Use o GPS do aparelho para localizar o endereço e preencher os campos automaticamente.</Text>
+          <Pressable disabled={isGettingBusinessLocation} style={[styles.primaryButton, { marginVertical: 0, opacity: isGettingBusinessLocation ? 0.65 : 1 }]} onPress={getBusinessRegistrationLocation}>
+            <Text style={styles.primaryButtonText}>{isGettingBusinessLocation ? 'Buscando sua localização...' : '📍 USAR MINHA LOCALIZAÇÃO'}</Text>
+          </Pressable>
+        </View>
+        <Text style={styles.sectionTitle}>Qual é o tipo do seu negócio?</Text>
+        <Text style={styles.subtitle}>Escolha a categoria que mais combina com sua atividade.</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
+          {businessTypes.map(type => (
+            <Pressable
+              key={type}
+              onPress={() => updateBusinessForm('business_type', type)}
+              style={{ paddingVertical: 10, paddingHorizontal: 13, borderRadius: 20, borderWidth: 1, borderColor: businessForm.business_type === type ? C.green : C.border, backgroundColor: businessForm.business_type === type ? C.darkGreen : C.card }}
+            >
+              <Text style={{ color: businessForm.business_type === type ? C.green : C.white, fontSize: 12, fontWeight: '800' }}>{type}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={styles.sectionTitle}>Dados do negócio</Text>
+        <Text style={styles.subtitle}>Confira e edite o endereço preenchido automaticamente, se necessário.</Text>
+        {[
+          ['name', 'Nome da empresa ou profissional', 'Ex.: Barbearia do João'],
+          ['contact_phone', 'WhatsApp de contato', '(00) 00000-0000'],
+          ['street_address', 'Rua / Avenida', 'Ex.: Avenida Brasil'],
+          ['address_number', 'Número / complemento', 'Ex.: 123, sala 2'],
+          ['neighborhood', 'Bairro', 'Seu bairro'],
+          ['postal_code', 'CEP', '00000-000'],
+          ['city', 'Cidade', 'Sua cidade'],
+          ['state', 'Estado (UF)', 'Ex.: RO'],
+          ['description', 'Descrição (opcional)', 'Conte um pouco sobre seu negócio']
+        ].map(field => (
+          <TextInput
+            key={field[0]}
+            value={businessForm[field[0]]}
+            onChangeText={value => updateBusinessForm(field[0], value)}
+            placeholder={field[1] + ' — ' + field[2]}
+            placeholderTextColor="#82909B"
+            multiline={field[0] === 'description'}
+            style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, color: C.white, padding: 15, borderRadius: 12, marginBottom: 11, minHeight: field[0] === 'description' ? 82 : 50, textAlignVertical: field[0] === 'description' ? 'top' : 'center' }}
+          />
+        ))}
+        <Text style={{ color: C.muted, fontSize: 11, lineHeight: 17, marginBottom: 14 }}>Confira o endereço preenchido pelo GPS. Você poderá corrigir os dados e configurar horários, serviços e equipe depois. O cadastro não ativa uma assinatura nem realiza cobrança.</Text>
+        <Pressable disabled={businessSaving} style={[styles.primaryButton, { opacity: businessSaving ? 0.6 : 1 }]} onPress={handleCreateBusiness}>
+          <Text style={styles.primaryButtonText}>{businessSaving ? 'Salvando...' : 'Criar espaço do meu negócio'}</Text>
+        </Pressable>
+        <Pressable style={styles.secondaryButton} onPress={() => setPage('businessHub')}>
+          <Text style={styles.secondaryButtonText}>Voltar</Text>
+        </Pressable>
+      </>
+    );
+  }
+
+
+
+  function businessAgendaException() {
+    return businessExceptions.find(item => item.exception_date === businessAgendaDate && item.is_closed);
+  }
+
+  function businessAgendaSlots() {
+    const date = businessAgendaDate;
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || businessAgendaException()) return [];
+    const weekday = new Date(date + 'T12:00:00').getDay();
+    const hours = businessHours.find(item => Number(item.weekday) === weekday && !item.staff_id);
+    if (!hours || hours.is_day_off || !hours.opens_at || !hours.closes_at) return [];
+    const toMinutes = value => {
+      const parts = String(value || '').slice(0,5).split(':').map(Number);
+      return (parts[0] || 0) * 60 + (parts[1] || 0);
+    };
+    const open = toMinutes(hours.opens_at);
+    const close = toMinutes(hours.closes_at);
+    const breakStart = hours.break_starts_at ? toMinutes(hours.break_starts_at) : -1;
+    const breakEnd = hours.break_ends_at ? toMinutes(hours.break_ends_at) : -1;
+    const result = [];
+    // Exibe todos os inícios de horário até o fechamento, mesmo quando
+    // o último intervalo de 45 minutos termina parcialmente no fechamento.
+    for (let minute = open; minute < close; minute += 45) {
+      const endMinute = Math.min(minute + 45, close);
+      if (breakStart >= 0 && minute < breakEnd && endMinute > breakStart) continue;
+      const hh = String(Math.floor(minute / 60)).padStart(2,'0');
+      const mm = String(minute % 60).padStart(2,'0');
+      const eh = String(Math.floor(endMinute / 60)).padStart(2,'0');
+      const em = String(endMinute % 60).padStart(2,'0');
+      const start = new Date(date + 'T' + hh + ':' + mm + ':00').toISOString();
+      const end = new Date(date + 'T' + eh + ':' + em + ':00').toISOString();
+      const appointment = businessAppointments.find(item => item.status !== 'cancelled' &&
+        new Date(item.starts_at) < new Date(end) && new Date(item.ends_at) > new Date(start));
+      const block = businessScheduleBlocks.find(item =>
+        new Date(item.starts_at) < new Date(end) && new Date(item.ends_at) > new Date(start));
+      result.push({ key: date + '-' + hh + mm, label: hh + ':' + mm, start, end, appointment, block });
+    }
+    return result;
+  }
+
+  async function toggleBusinessAgendaBlock(slot) {
+    if (!selectedBusiness?.id || slot.appointment) return;
+    try {
+      if (slot.block) {
+        const { error } = await supabase.from('business_schedule_blocks').delete().eq('id', slot.block.id).eq('store_id', selectedBusiness.id);
+        if (error) throw error;
+        setBusinessScheduleBlocks(items => items.filter(item => item.id !== slot.block.id));
+      } else {
+        const { data, error } = await supabase.from('business_schedule_blocks').insert({
+          store_id: selectedBusiness.id, starts_at: slot.start, ends_at: slot.end
+        }).select('*').single();
+        if (error) throw error;
+        setBusinessScheduleBlocks(items => [...items, data]);
+      }
+    } catch (error) {
+      Alert.alert('Agenda', error.message || 'Não foi possível atualizar o horário.');
+    }
+  }
+
+  async function closeBusinessAgendaDay() {
+    const slots = businessAgendaSlots().filter(slot => !slot.appointment && !slot.block);
+    if (!slots.length) return;
+    try {
+      const rows = slots.map(slot => ({ store_id: selectedBusiness.id, starts_at: slot.start, ends_at: slot.end }));
+      const { data, error } = await supabase.from('business_schedule_blocks').insert(rows).select('*');
+      if (error) throw error;
+      setBusinessScheduleBlocks(items => [...items, ...(data || [])]);
+    } catch (error) {
+      Alert.alert('Agenda', error.message || 'Não foi possível fechar o dia.');
+    }
+  }
+
+  async function releaseBusinessAgendaDay() {
+    const blocks = businessScheduleBlocks.filter(item => item.starts_at.slice(0,10) === businessAgendaDate);
+    if (!blocks.length) return;
+    try {
+      const ids = blocks.map(item => item.id);
+      const { error } = await supabase.from('business_schedule_blocks').delete().in('id', ids).eq('store_id', selectedBusiness.id);
+      if (error) throw error;
+      setBusinessScheduleBlocks(items => items.filter(item => !ids.includes(item.id)));
+    } catch (error) {
+      Alert.alert('Agenda', error.message || 'Não foi possível liberar o dia.');
+    }
+  }
+
+  const businessMoneyNumber = value => {
+    const normalized = String(value || '').replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.');
+    const number = Number(normalized);
+    return Number.isFinite(number) ? number : 0;
+  };
+
+  async function openBusinessManagement(business) {
+    if (!business?.id) return;
+    setSelectedBusiness(business);
+    setPage('businessDashboard');
+    setBusinessManagerLoading(true);
+    try {
+      const results = await Promise.all([
+        supabase.from('stores').select('*').eq('id', business.id).single(),
+        supabase.from('business_staff').select('*').eq('store_id', business.id).order('full_name'),
+        supabase.from('business_services').select('*').eq('store_id', business.id).order('name'),
+        supabase.from('business_working_hours').select('*').eq('store_id', business.id).is('staff_id', null).order('weekday'),
+        supabase.from('business_schedule_exceptions').select('*').eq('store_id', business.id).is('staff_id', null).order('exception_date'),
+        supabase.from('business_inventory').select('*').eq('store_id', business.id).order('name'),
+        supabase.from('business_appointments').select('*').eq('store_id', business.id).in('status', ['pending','confirmed']).gte('starts_at', new Date().toISOString()).order('starts_at').limit(100),
+        supabase.from('business_schedule_blocks').select('*').eq('store_id', business.id).gte('ends_at', new Date().toISOString()).order('starts_at').limit(200)
+      ]);
+      results.forEach(result => { if (result.error) throw result.error; });
+      let store = results[0].data;
+      if (!store.public_slug) {
+        const slug = store.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + String(store.id).slice(0, 6);
+        const { data: updatedStore, error: slugError } = await supabase.from('stores').update({ public_slug: slug }).eq('id', store.id).select('*').single();
+        if (slugError) throw slugError;
+        store = updatedStore;
+      }
+      setSelectedBusiness(store);
+      setBusinessAddressForm({
+        street_address: store.street_address || '', address_number: store.address_number || '',
+        neighborhood: store.neighborhood || '', postal_code: store.postal_code || '',
+        city: store.city || '', state: store.state || '', contact_phone: store.contact_phone || '',
+        description: store.description || ''
+      });
+      setBusinessStaff(results[1].data || []);
+      setBusinessServices(results[2].data || []);
+      setBusinessHours(results[3].data || []);
+      setBusinessExceptions(results[4].data || []);
+      setBusinessInventory(results[5].data || []);
+      setBusinessAppointments(results[6].data || []);
+      setBusinessScheduleBlocks(results[7].data || []);
+      if (results[3].data?.length) setBusinessHoursDraft(current => current.map(day => {
+        const saved = results[3].data.find(item => Number(item.weekday) === day.weekday);
+        return saved ? { ...day, ...saved } : day;
+      }));
+    } catch (error) {
+      Alert.alert('Erro ao abrir gestão', error.message || 'Não foi possível carregar os dados.');
+    } finally {
+      setBusinessManagerLoading(false);
+    }
+  }
+
+  function businessBookingUrl(business = selectedBusiness) {
+    if (!business?.public_slug) return '';
+    const origin = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : 'https://muvora-web.pages.dev';
+    return origin + '/agendar/' + business.public_slug;
+  }
+
+  async function shareBusinessBookingLink() {
+    const url = businessBookingUrl();
+    if (!url) return;
+    try { await Linking.openURL('https://wa.me/?text=' + encodeURIComponent('Agende seu horário com ' + selectedBusiness.name + ': ' + url)); }
+    catch (error) { Alert.alert('Não foi possível compartilhar', error?.message || url); }
+  }
+
+  async function pickBusinessLogo() {
+    if (!selectedBusiness?.id || !authUser?.id) return;
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) { Alert.alert('Permissão necessária', 'Permita o acesso à galeria para escolher a logomarca.'); return; }
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.9, base64: true });
+      if (result.canceled || !result.assets?.[0]) return;
+      setBusinessLogoBusy(true);
+      const asset = result.assets[0];
+      const mime = ['image/png','image/webp'].includes(asset.mimeType) ? asset.mimeType : 'image/jpeg';
+      const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+      const bytes = asset.base64 ? base64ToUint8Array(asset.base64) : new Uint8Array(await (await fetch(asset.uri)).arrayBuffer());
+      if (!bytes.length) throw new Error('Não foi possível ler a imagem.');
+      const filePath = authUser.id + '/' + selectedBusiness.id + '/' + Date.now() + '.' + ext;
+      const { error: uploadError } = await supabase.storage.from('muvora-business-logos').upload(filePath, bytes, { contentType: mime, cacheControl: '3600', upsert: false });
+      if (uploadError) throw uploadError;
+      const { data: publicFile } = supabase.storage.from('muvora-business-logos').getPublicUrl(filePath);
+      const { data, error } = await supabase.from('stores').update({ logo_url: publicFile.publicUrl }).eq('id', selectedBusiness.id).select('*').single();
+      if (error) throw error;
+      setSelectedBusiness(data);
+      Alert.alert('Logomarca atualizada', 'A identidade visual do seu negócio foi salva.');
+    } catch (error) { Alert.alert('Erro ao enviar logomarca', error?.message || 'Tente novamente.'); }
+    finally { setBusinessLogoBusy(false); }
+  }
+
+  async function toggleBusinessOnlineBooking() {
+    if (selectedBusiness?.status !== 'active') {
+      Alert.alert('Espaço ainda não liberado', 'O agendamento online será ativado quando o cadastro da empresa estiver ativo.');
+      return;
+    }
+    try {
+      setBusinessSaving(true);
+      const { data, error } = await supabase.from('stores').update({ booking_enabled: !selectedBusiness.booking_enabled }).eq('id', selectedBusiness.id).select('*').single();
+      if (error) throw error;
+      setSelectedBusiness(data);
+      Alert.alert(data.booking_enabled ? 'Agendamento online ativado' : 'Agendamento online pausado', data.booking_enabled ? 'Os clientes já podem reservar pelo link.' : 'O link ficará pausado para novas reservas.');
+    } catch (error) { Alert.alert('Não foi possível atualizar', error?.message || 'Tente novamente.'); }
+    finally { setBusinessSaving(false); }
+  }
+
+  async function saveBusinessAddress() {
+    try {
+      setBusinessSaving(true);
+      const { data, error } = await supabase.from('stores').update({
+        street_address: businessAddressForm.street_address || null,
+        address_number: businessAddressForm.address_number || null,
+        neighborhood: businessAddressForm.neighborhood || null,
+        postal_code: businessAddressForm.postal_code || null,
+        city: businessAddressForm.city || null,
+        state: businessAddressForm.state || null,
+        contact_phone: businessAddressForm.contact_phone || null,
+        description: businessAddressForm.description || null
+      }).eq('id', selectedBusiness.id).select('*').single();
+      if (error) throw error;
+      setSelectedBusiness(data);
+      Alert.alert('Endereço salvo', 'Os dados do estabelecimento foram atualizados.');
+    } catch (error) { Alert.alert('Não foi possível salvar', error.message || 'Verifique os dados.'); }
+    finally { setBusinessSaving(false); }
+  }
+
+  async function saveBusinessStaff() {
+    if (!businessStaffForm.full_name.trim()) { Alert.alert('Informe o nome', 'Digite o nome do profissional.'); return; }
+    try {
+      setBusinessSaving(true);
+      const { data, error } = await supabase.from('business_staff').insert({
+        store_id: selectedBusiness.id, full_name: businessStaffForm.full_name.trim(),
+        role_title: businessStaffForm.role_title.trim() || null
+      }).select('*').single();
+      if (error) throw error;
+      setBusinessStaff(current => [...current, data].sort((a,b) => a.full_name.localeCompare(b.full_name)));
+      setBusinessStaffForm({ full_name: '', role_title: '' });
+    } catch (error) { Alert.alert('Erro ao cadastrar profissional', error.message || 'Tente novamente.'); }
+    finally { setBusinessSaving(false); }
+  }
+
+  async function deleteBusinessRow(table, id, setter) {
+    Alert.alert('Confirmar exclusão', 'Deseja realmente remover este registro?', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Remover', style: 'destructive', onPress: async () => {
+        const { error } = await supabase.from(table).delete().eq('id', id).eq('store_id', selectedBusiness.id);
+        if (error) Alert.alert('Erro', error.message);
+        else setter(current => current.filter(item => item.id !== id));
+      }}
+    ]);
+  }
+
+  async function saveBusinessService() {
+    if (!businessServiceForm.name.trim()) { Alert.alert('Informe o serviço', 'Digite o nome do serviço.'); return; }
+    try {
+      setBusinessSaving(true);
+      const { data, error } = await supabase.from('business_services').insert({
+        store_id: selectedBusiness.id, name: businessServiceForm.name.trim(),
+        description: businessServiceForm.description.trim() || null,
+        price: businessMoneyNumber(businessServiceForm.price),
+        duration_minutes: Math.max(1, parseInt(businessServiceForm.duration_minutes, 10) || 30)
+      }).select('*').single();
+      if (error) throw error;
+      setBusinessServices(current => [...current, data].sort((a,b) => a.name.localeCompare(b.name)));
+      setBusinessServiceForm({ name: '', description: '', price: '', duration_minutes: '45' });
+    } catch (error) { Alert.alert('Erro ao cadastrar serviço', error.message || 'Tente novamente.'); }
+    finally { setBusinessSaving(false); }
+  }
+
+  function normalizeBusinessTime(value) {
+    const raw = String(value ?? '').trim();
+    if (!raw) return null;
+    const shortHour = raw.match(/^(\d{1,2})$/);
+    if (shortHour) return String(Number(shortHour[1])).padStart(2, '0') + ':00';
+    const compact = raw.match(/^(\d{1,2})(\d{2})$/);
+    if (compact) return String(Number(compact[1])).padStart(2, '0') + ':' + compact[2];
+    const full = raw.match(/^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/);
+    if (full) return String(Number(full[1])).padStart(2, '0') + ':' + full[2];
+    return raw;
+  }
+
+  function updateBusinessHour(weekday, field, value) {
+    setBusinessHoursDraft(current => current.map(day => day.weekday === weekday ? { ...day, [field]: value } : day));
+  }
+
+  async function saveBusinessHours() {
+    setBusinessHoursFeedback('');
+    if (!selectedBusiness?.id) {
+      setBusinessHoursFeedback('Não foi possível identificar o estabelecimento. Feche e abra novamente a área do negócio.');
+      return;
+    }
+    const normalizedDays = businessHoursDraft.map(day => ({
+      ...day,
+      opens_at: day.is_day_off ? null : normalizeBusinessTime(day.opens_at),
+      closes_at: day.is_day_off ? null : normalizeBusinessTime(day.closes_at),
+      break_starts_at: day.is_day_off ? null : normalizeBusinessTime(day.break_starts_at),
+      break_ends_at: day.is_day_off ? null : normalizeBusinessTime(day.break_ends_at)
+    }));
+    const invalid = normalizedDays.find(day => !day.is_day_off && (
+      !day.opens_at || !day.closes_at ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(day.opens_at) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(day.closes_at) ||
+      day.opens_at >= day.closes_at ||
+      (day.break_starts_at && !/^([01]\d|2[0-3]):[0-5]\d$/.test(day.break_starts_at)) ||
+      (day.break_ends_at && !/^([01]\d|2[0-3]):[0-5]\d$/.test(day.break_ends_at))
+    ));
+    if (invalid) {
+      setBusinessHoursFeedback('Confira os horários de ' + invalid.label + ': use HH:MM (ex.: 20:00) e deixe o fechamento depois da abertura.');
+      return;
+    }
+    try {
+      setBusinessSaving(true);
+      const { error: deleteError } = await supabase.from('business_working_hours').delete()
+        .eq('store_id', selectedBusiness.id).is('staff_id', null);
+      if (deleteError) throw deleteError;
+      const rows = normalizedDays.map(day => ({
+        store_id: selectedBusiness.id, staff_id: null, weekday: day.weekday,
+        is_day_off: !!day.is_day_off,
+        opens_at: day.opens_at,
+        closes_at: day.closes_at,
+        break_starts_at: day.break_starts_at,
+        break_ends_at: day.break_ends_at
+      }));
+      const { data, error } = await supabase.from('business_working_hours').insert(rows).select('*');
+      if (error) throw error;
+      if (!data || data.length !== 7) throw new Error('O banco não confirmou os 7 dias da semana. Tente novamente.');
+      setBusinessHours(data);
+      setBusinessHoursDraft(normalizedDays);
+      setBusinessHoursFeedback('✓ Horários da semana salvos com sucesso!');
+    } catch (error) {
+      setBusinessHoursFeedback('Não foi possível salvar: ' + (error?.message || 'Erro inesperado. Tente novamente.'));
+    } finally {
+      setBusinessSaving(false);
+    }
+  }
+
+  function businessDateToISO(value) {
+    const match = String(value || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (!match) return '';
+    const day = Number(match[1]), month = Number(match[2]), year = Number(match[3]);
+    const date = new Date(year, month - 1, day);
+    if (year < 1900 || date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return '';
+    return String(year).padStart(4, '0') + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+  }
+
+  function formatBusinessDateBR(value) {
+    const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return match ? match[3] + '/' + match[2] + '/' + match[1] : String(value || '');
+  }
+
+  async function saveBusinessException() {
+    const exceptionDateISO = businessDateToISO(businessExceptionForm.exception_date);
+    if (!exceptionDateISO) {
+      Alert.alert('Data inválida', 'Informe uma data válida no formato DD/MM/AAAA.'); return;
+    }
+    try {
+      setBusinessSaving(true);
+      const { data, error } = await supabase.from('business_schedule_exceptions').insert({
+        store_id: selectedBusiness.id, exception_date: exceptionDateISO,
+        title: businessExceptionForm.title.trim() || 'Feriado / horário especial',
+        is_closed: !!businessExceptionForm.is_closed,
+        opens_at: businessExceptionForm.is_closed ? null : businessExceptionForm.opens_at,
+        closes_at: businessExceptionForm.is_closed ? null : businessExceptionForm.closes_at
+      }).select('*').single();
+      if (error) throw error;
+      setBusinessExceptions(current => [...current, data].sort((a,b) => a.exception_date.localeCompare(b.exception_date)));
+      setBusinessExceptionForm({ exception_date: '', title: '', is_closed: true, opens_at: '09:00', closes_at: '18:00' });
+    } catch (error) { Alert.alert('Erro ao cadastrar data especial', error.message || 'Confira a data.'); }
+    finally { setBusinessSaving(false); }
+  }
+
+  async function cancelBusinessAppointment(appointment) {
+    Alert.alert('Cancelar agendamento?', 'O horário será liberado novamente para outros clientes.', [
+      { text: 'Manter', style: 'cancel' },
+      { text: 'Cancelar reserva', style: 'destructive', onPress: async () => {
+        const { error } = await supabase.from('business_appointments').update({ status: 'cancelled' }).eq('id', appointment.id).eq('store_id', selectedBusiness.id);
+        if (error) Alert.alert('Não foi possível cancelar', error.message);
+        else setBusinessAppointments(current => current.filter(item => item.id !== appointment.id));
+      }}
+    ]);
+  }
+
+  async function saveBusinessInventory() {
+    if (!businessInventoryForm.name.trim()) { Alert.alert('Informe o produto', 'Digite o nome do produto.'); return; }
+    try {
+      setBusinessSaving(true);
+      const { data, error } = await supabase.from('business_inventory').insert({
+        store_id: selectedBusiness.id, name: businessInventoryForm.name.trim(),
+        description: businessInventoryForm.description.trim() || null,
+        quantity: Math.max(0, Number(businessInventoryForm.quantity) || 0),
+        unit: businessInventoryForm.unit.trim() || 'unidade',
+        sale_price: businessMoneyNumber(businessInventoryForm.sale_price),
+        low_stock_threshold: Math.max(0, Number(businessInventoryForm.low_stock_threshold) || 0)
+      }).select('*').single();
+      if (error) throw error;
+      setBusinessInventory(current => [...current, data].sort((a,b) => a.name.localeCompare(b.name)));
+      setBusinessInventoryForm({ name: '', description: '', quantity: '0', unit: 'unidade', sale_price: '', low_stock_threshold: '0' });
+    } catch (error) { Alert.alert('Erro ao cadastrar produto', error.message || 'Tente novamente.'); }
+    finally { setBusinessSaving(false); }
+  }
+
+  function businessInput(label, value, onChangeText, placeholder, options = {}) {
+    return <View style={{ marginBottom: 8 }}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <TextInput value={String(value ?? '')} onChangeText={onChangeText}
+        placeholder={placeholder || label} placeholderTextColor="#82909B"
+        keyboardType={options.keyboardType || 'default'} multiline={!!options.multiline}
+        style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, color: C.white, padding: 13, borderRadius: 11, minHeight: options.multiline ? 76 : 47, textAlignVertical: options.multiline ? 'top' : 'center' }} />
+    </View>;
+  }
+
+  function businessSectionTitle(title, subtitle) {
+    return <View style={{ marginTop: 18, marginBottom: 8 }}><Text style={styles.sectionTitle}>{title}</Text>{!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}</View>;
+  }
+
+  function renderBusinessDashboard() {
+    const field = (key, value) => setBusinessAddressForm(current => ({ ...current, [key]: value }));
+    if (businessManagerLoading) return <>{header('Gestão do negócio', 'Carregando...')}<Text style={styles.empty}>Carregando configurações...</Text></>;
+    return <>
+      {header(selectedBusiness?.name || 'Gestão do negócio', 'Configure seu espaço comercial')}
+      <View style={styles.banner}><Text style={styles.bannerEyebrow}>PAINEL DO NEGÓCIO</Text><Text style={styles.bannerTitle}>{selectedBusiness?.name}</Text><Text style={styles.bannerText}>{selectedBusiness?.business_type || 'Empresa'} · {selectedBusiness?.city || ''}/{selectedBusiness?.state || ''} · Cadastro {selectedBusiness?.status || 'pendente'}</Text></View>
+
+      {businessSectionTitle('🏷️ Identidade visual', 'Adicione a logomarca que aparecerá na página de agendamento.')}
+      <View style={{ alignItems: 'center', marginBottom: 12 }}>
+        {selectedBusiness?.logo_url ? <Image source={{ uri: selectedBusiness.logo_url }} style={{ width: 104, height: 104, borderRadius: 52, backgroundColor: C.card }} /> : <View style={{ width: 104, height: 104, borderRadius: 52, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 38 }}>🏢</Text></View>}
+        <Pressable disabled={businessLogoBusy} style={styles.primaryButton} onPress={pickBusinessLogo}><Text style={styles.primaryButtonText}>{businessLogoBusy ? 'Enviando logomarca...' : selectedBusiness?.logo_url ? 'Alterar logomarca' : 'Adicionar logomarca'}</Text></Pressable>
+      </View>
+      {businessSectionTitle('🔗 Link de agendamento online', 'Compartilhe este endereço no WhatsApp, Instagram ou onde preferir.')}
+      <View style={styles.groupCard}><Text selectable style={{ color: C.green, flex: 1, fontSize: 13 }}>{businessBookingUrl() || 'Gerando link...'}</Text></View>
+      <Pressable style={styles.primaryButton} onPress={shareBusinessBookingLink}><Text style={styles.primaryButtonText}>Compartilhar link pelo WhatsApp</Text></Pressable>
+      <View style={styles.notice}><Text style={styles.noticeText}>{selectedBusiness?.status === 'active' ? (selectedBusiness?.booking_enabled ? 'Agendamento online está ativo.' : 'O link está criado. Ative o recebimento de agendamentos quando estiver pronto.') : 'O link já está criado, mas só aceitará reservas quando o cadastro do negócio estiver ativo.'}</Text></View>
+      {selectedBusiness?.status === 'active' && <Pressable disabled={businessSaving} style={styles.secondaryButton} onPress={toggleBusinessOnlineBooking}><Text style={styles.secondaryButtonText}>{selectedBusiness?.booking_enabled ? 'Pausar agendamentos online' : 'Ativar agendamentos online'}</Text></Pressable>}
+
+      {businessSectionTitle('📍 Endereço e contato', 'Complete os dados para seus clientes encontrarem o estabelecimento.')}
+      {businessInput('Rua / Avenida',businessAddressForm.street_address,v=>field('street_address',v),'Ex.: Avenida Brasil')}
+      {businessInput('Número / complemento',businessAddressForm.address_number,v=>field('address_number',v),'Ex.: 123, sala 2')}
+      {businessInput('Bairro',businessAddressForm.neighborhood,v=>field('neighborhood',v),'Seu bairro')}
+      {businessInput('CEP',businessAddressForm.postal_code,v=>field('postal_code',v),'00000-000',{keyboardType:'numeric'})}
+      {businessInput('Cidade',businessAddressForm.city,v=>field('city',v),'Sua cidade')}
+      {businessInput('Estado (UF)',businessAddressForm.state,v=>field('state',v),'RO')}
+      {businessInput('WhatsApp',businessAddressForm.contact_phone,v=>field('contact_phone',v),'(00) 00000-0000',{keyboardType:'phone-pad'})}
+      {businessInput('Descrição',businessAddressForm.description,v=>field('description',v),'Apresente seu negócio',{multiline:true})}
+      <Pressable disabled={businessSaving} style={styles.primaryButton} onPress={saveBusinessAddress}><Text style={styles.primaryButtonText}>{businessSaving?'Salvando...':'Salvar endereço e contato'}</Text></Pressable>
+
+      {businessSectionTitle('👥 Equipe e profissionais','Cadastre quem realiza os serviços.')}
+      {businessInput('Nome do profissional',businessStaffForm.full_name,v=>setBusinessStaffForm(x=>({...x,full_name:v})),'Nome completo')}
+      {businessInput('Função / especialidade',businessStaffForm.role_title,v=>setBusinessStaffForm(x=>({...x,role_title:v})),'Ex.: barbeiro, manicure, mecânico')}
+      <Pressable disabled={businessSaving} style={styles.primaryButton} onPress={saveBusinessStaff}><Text style={styles.primaryButtonText}>＋ Adicionar profissional</Text></Pressable>
+      {businessStaff.map(person=><View key={person.id} style={styles.groupCard}><View style={{flex:1}}><Text style={styles.groupName}>{person.full_name}</Text><Text style={styles.groupDescription}>{person.role_title||'Profissional'}</Text></View><Pressable onPress={()=>deleteBusinessRow('business_staff',person.id,setBusinessStaff)}><Text style={{color:'#FF9EAA',fontWeight:'900'}}>Remover</Text></Pressable></View>)}
+
+      {businessSectionTitle('✂️ Serviços e preços','Informe o valor e o tempo médio de cada atendimento.')}
+      {businessInput('Nome do serviço',businessServiceForm.name,v=>setBusinessServiceForm(x=>({...x,name:v})),'Ex.: corte masculino')}
+      {businessInput('Descrição',businessServiceForm.description,v=>setBusinessServiceForm(x=>({...x,description:v})),'Detalhes do serviço')}
+      {businessInput('Preço (R$)',businessServiceForm.price,v=>setBusinessServiceForm(x=>({...x,price:v})),'Ex.: 45,00',{keyboardType:'decimal-pad'})}
+      {businessInput('Duração em minutos',businessServiceForm.duration_minutes,v=>setBusinessServiceForm(x=>({...x,duration_minutes:v})),'30',{keyboardType:'numeric'})}
+      <Pressable disabled={businessSaving} style={styles.primaryButton} onPress={saveBusinessService}><Text style={styles.primaryButtonText}>＋ Adicionar serviço</Text></Pressable>
+      {businessServices.map(service=><View key={service.id} style={styles.groupCard}><View style={{flex:1}}><Text style={styles.groupName}>{service.name}</Text><Text style={styles.groupDescription}>R$ {Number(service.price).toFixed(2).replace('.',',')} · {service.duration_minutes} min</Text></View><Pressable onPress={()=>deleteBusinessRow('business_services',service.id,setBusinessServices)}><Text style={{color:'#FF9EAA',fontWeight:'900'}}>Remover</Text></Pressable></View>)}
+
+      {businessSectionTitle('🕒 Horários de funcionamento','Configure a agenda semanal do estabelecimento.')}
+      {businessHoursDraft.map(day=><View key={day.weekday} style={[styles.groupCard,{alignItems:'stretch',flexDirection:'column'}]}>
+        <Pressable onPress={()=>updateBusinessHour(day.weekday,'is_day_off',!day.is_day_off)} style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}><Text style={styles.groupName}>{day.label}</Text><Text style={{color:day.is_day_off?'#FF9EAA':C.green,fontWeight:'800'}}>{day.is_day_off?'Fechado — tocar para abrir':'Aberto — tocar para fechar'}</Text></Pressable>
+        {!day.is_day_off&&<View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}>{businessInput('Abre',day.opens_at,v=>updateBusinessHour(day.weekday,'opens_at',v),'09:00')}</View><View style={{flex:1}}>{businessInput('Fecha',day.closes_at,v=>updateBusinessHour(day.weekday,'closes_at',v),'18:00')}</View></View>}
+        {!day.is_day_off&&<View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}>{businessInput('Início intervalo',day.break_starts_at,v=>updateBusinessHour(day.weekday,'break_starts_at',v),'12:00')}</View><View style={{flex:1}}>{businessInput('Fim intervalo',day.break_ends_at,v=>updateBusinessHour(day.weekday,'break_ends_at',v),'13:00')}</View></View>}
+      </View>)}
+      <Pressable disabled={businessSaving} style={[styles.primaryButton,{opacity:businessSaving?0.65:1}]} onPress={saveBusinessHours}><Text style={styles.primaryButtonText}>{businessSaving?'Salvando horários...':'Salvar horários da semana'}</Text></Pressable>
+      {!!businessHoursFeedback && <Text accessibilityRole="alert" style={{color:businessHoursFeedback.startsWith('✓')?C.green:'#FF9EAA',fontWeight:'800',marginTop:10,marginBottom:8}}>{businessHoursFeedback}</Text>}
+
+
+      {businessSectionTitle('📆 Agenda do dia', 'Horários ocupados pelos clientes ou bloqueados manualmente pelo estabelecimento.')}
+      <View style={[styles.groupCard,{flexDirection:'column',alignItems:'stretch'}]}>
+        <Text style={{color:C.white,fontSize:16,fontWeight:'900',marginBottom:8}}>Escolha o dia</Text>
+        <TextInput value={businessAgendaDateInput} onChangeText={value=>{
+          const digits=String(value||'').replace(/\D/g,'').slice(0,8);
+          const shown=digits.length>4?digits.slice(0,2)+'/'+digits.slice(2,4)+'/'+digits.slice(4):digits.length>2?digits.slice(0,2)+'/'+digits.slice(2):digits;
+          setBusinessAgendaDateInput(shown);
+          if(digits.length===8){
+            const d=Number(digits.slice(0,2)),m=Number(digits.slice(2,4)),y=Number(digits.slice(4,8));
+            const check=new Date(y,m-1,d);
+            if(y>=2020&&check.getFullYear()===y&&check.getMonth()===m-1&&check.getDate()===d){
+              setBusinessAgendaDate(String(y).padStart(4,'0')+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0'));
+            }
+          }
+        }} keyboardType="numeric" maxLength={10} placeholder="DD/MM/AAAA" placeholderTextColor="#82909B" style={{borderWidth:1,borderColor:C.border,borderRadius:12,padding:12,color:C.white,marginBottom:12}} />
+        <Text style={{color:C.muted,marginBottom:12}}>Toque em um horário livre para bloquear ou em um bloqueio para liberar. Reservas de clientes não podem ser liberadas por aqui.</Text>
+        {businessAgendaException() ? <View style={{backgroundColor:'#40242B',borderWidth:1,borderColor:'#A83A49',borderRadius:14,padding:18,alignItems:'center',marginBottom:8}}>
+          <Text style={{color:'#FF9EAA',fontSize:12,fontWeight:'900',letterSpacing:1}}>ESTABELECIMENTO FECHADO</Text>
+          <Text style={{color:C.white,fontSize:20,fontWeight:'900',textAlign:'center',marginTop:7}}>{businessAgendaException().title || 'FECHADO'}</Text>
+          <Text style={{color:'#E8B8BE',fontSize:12,marginTop:5}}>Não há horários de atendimento nesta data.</Text>
+        </View> : businessAgendaSlots().length ? <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
+          {businessAgendaSlots().map(slot=>{
+            const occupied=!!slot.appointment||!!slot.block;
+            const label=slot.appointment?.customer_name || (slot.block?'OCUPADO':'LIVRE');
+            return <Pressable key={slot.key} onPress={()=>toggleBusinessAgendaBlock(slot)} style={{width:'23%',minWidth:66,minHeight:76,borderWidth:1.5,borderColor:occupied?'#E32636':'#B9A52D',backgroundColor:occupied?'#350910':'#15191B',borderRadius:14,alignItems:'center',justifyContent:'center',padding:5}}>
+              <Text style={{color:occupied?'#FF3447':'#F1D43B',fontWeight:'900',fontSize:15,textDecorationLine:occupied?'line-through':'none'}}>{slot.label}</Text>
+              <Text numberOfLines={1} style={{color:occupied?'#FF6470':'#A6E85B',fontWeight:'800',fontSize:10,marginTop:3}}>{label}</Text>
+            </Pressable>;
+          })}
+        </View> : <Text style={{color:C.muted}}>Não há expediente configurado para este dia. Confira os horários de funcionamento.</Text>}
+        {!businessAgendaException() && <>
+          <View style={{flexDirection:'row',gap:8,marginTop:14}}>
+            <Pressable onPress={closeBusinessAgendaDay} style={{flex:1,borderWidth:1,borderColor:'#E32636',borderRadius:12,padding:12,alignItems:'center'}}><Text style={{color:'#FF3447',fontWeight:'900',textAlign:'center'}}>Fechar dia todo</Text></Pressable>
+            <Pressable onPress={releaseBusinessAgendaDay} style={{flex:1,borderWidth:1,borderColor:'#B9A52D',borderRadius:12,padding:12,alignItems:'center'}}><Text style={{color:'#F1D43B',fontWeight:'900',textAlign:'center'}}>Liberar dia todo</Text></Pressable>
+          </View>
+          <Text style={{color:C.white,fontSize:15,marginTop:14}}>Livres: <Text style={{color:C.green,fontWeight:'900'}}>{businessAgendaSlots().filter(slot=>!slot.appointment&&!slot.block).length}</Text> · Ocupados: <Text style={{color:'#FF3447',fontWeight:'900'}}>{businessAgendaSlots().filter(slot=>slot.appointment||slot.block).length}</Text></Text>
+        </>}
+      </View>
+
+      {businessSectionTitle('📆 Agendamentos recebidos', 'Reservas feitas pelos clientes diretamente pelo seu link.')}
+      {businessAppointments.length ? businessAppointments.map(item => {
+        const service = businessServices.find(value => value.id === item.service_id);
+        const when = new Date(item.starts_at).toLocaleString('pt-BR', { timeZone: selectedBusiness?.timezone || 'America/Porto_Velho', dateStyle: 'short', timeStyle: 'short' });
+        return <View key={item.id} style={styles.groupCard}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.groupName}>{item.customer_name || 'Cliente'} · {service?.name || 'Serviço'}</Text>
+            <Text style={styles.groupDescription}>{when} · {item.customer_phone || 'Sem WhatsApp'}</Text>
+          </View>
+          <Pressable onPress={() => cancelBusinessAppointment(item)}><Text style={{ color: '#FF9EAA', fontWeight: '900' }}>Cancelar</Text></Pressable>
+        </View>;
+      }) : <View style={styles.emptyCategory}><Text style={styles.emptyCategoryText}>Nenhum agendamento futuro recebido pelo link.</Text></View>}
+
+      {businessSectionTitle('📅 Feriados, folgas e datas especiais','Informe a data no padrão brasileiro: DD/MM/AAAA.')}
+      {businessInput('Data',businessExceptionForm.exception_date,v=>{
+        const digits=String(v||'').replace(/\D/g,'').slice(0,8);
+        const shown=digits.length>4?digits.slice(0,2)+'/'+digits.slice(2,4)+'/'+digits.slice(4):digits.length>2?digits.slice(0,2)+'/'+digits.slice(2):digits;
+        setBusinessExceptionForm(x=>({...x,exception_date:shown}));
+      },'DD/MM/AAAA',{keyboardType:'numeric'})}
+      {businessInput('Descrição',businessExceptionForm.title,v=>setBusinessExceptionForm(x=>({...x,title:v})),'Ex.: Ano Novo, férias, manutenção')}
+      <Pressable onPress={()=>setBusinessExceptionForm(x=>({...x,is_closed:!x.is_closed}))} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{businessExceptionForm.is_closed?'Fechado neste dia (toque para horário especial)':'Horário especial (toque para fechar)'}</Text></Pressable>
+      {!businessExceptionForm.is_closed&&<View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}>{businessInput('Abre',businessExceptionForm.opens_at,v=>setBusinessExceptionForm(x=>({...x,opens_at:v})),'09:00')}</View><View style={{flex:1}}>{businessInput('Fecha',businessExceptionForm.closes_at,v=>setBusinessExceptionForm(x=>({...x,closes_at:v})),'18:00')}</View></View>}
+      <Pressable disabled={businessSaving} style={styles.primaryButton} onPress={saveBusinessException}><Text style={styles.primaryButtonText}>＋ Adicionar data especial</Text></Pressable>
+      {businessExceptions.map(item=><View key={item.id} style={styles.groupCard}><View style={{flex:1}}><Text style={styles.groupName}>{item.title||'Data especial'}</Text><Text style={styles.groupDescription}>{formatBusinessDateBR(item.exception_date)} · {item.is_closed?'Fechado':String(item.opens_at).slice(0,5)+' às '+String(item.closes_at).slice(0,5)}</Text></View><Pressable onPress={()=>deleteBusinessRow('business_schedule_exceptions',item.id,setBusinessExceptions)}><Text style={{color:'#FF9EAA',fontWeight:'900'}}>Remover</Text></Pressable></View>)}
+
+      {businessSectionTitle('📦 Estoque e produtos','Acompanhe quantidades disponíveis e preços de venda.')}
+      {businessInput('Nome do produto',businessInventoryForm.name,v=>setBusinessInventoryForm(x=>({...x,name:v})),'Ex.: pomada modeladora')}
+      {businessInput('Descrição',businessInventoryForm.description,v=>setBusinessInventoryForm(x=>({...x,description:v})),'Detalhes do produto')}
+      <View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}>{businessInput('Quantidade',businessInventoryForm.quantity,v=>setBusinessInventoryForm(x=>({...x,quantity:v})),'0',{keyboardType:'decimal-pad'})}</View><View style={{flex:1}}>{businessInput('Unidade',businessInventoryForm.unit,v=>setBusinessInventoryForm(x=>({...x,unit:v})),'unidade')}</View></View>
+      {businessInput('Preço de venda (R$)',businessInventoryForm.sale_price,v=>setBusinessInventoryForm(x=>({...x,sale_price:v})),'Ex.: 29,90',{keyboardType:'decimal-pad'})}
+      {businessInput('Avisar quando chegar a',businessInventoryForm.low_stock_threshold,v=>setBusinessInventoryForm(x=>({...x,low_stock_threshold:v})),'Ex.: 3 unidades',{keyboardType:'numeric'})}
+      <Pressable disabled={businessSaving} style={styles.primaryButton} onPress={saveBusinessInventory}><Text style={styles.primaryButtonText}>＋ Adicionar produto ao estoque</Text></Pressable>
+      {businessInventory.map(item=><View key={item.id} style={styles.groupCard}><View style={{flex:1}}><Text style={styles.groupName}>{item.name}</Text><Text style={styles.groupDescription}>{item.quantity} {item.unit} · R$ {Number(item.sale_price||0).toFixed(2).replace('.',',')} {Number(item.quantity)<=Number(item.low_stock_threshold)?'· Estoque baixo':''}</Text></View><Pressable onPress={()=>deleteBusinessRow('business_inventory',item.id,setBusinessInventory)}><Text style={{color:'#FF9EAA',fontWeight:'900'}}>Remover</Text></Pressable></View>)}
+
+      <View style={styles.notice}><Text style={styles.noticeText}>Os cadastros são salvos no banco e vinculados a este negócio. A agenda pública e os agendamentos automáticos serão ativados depois de validar a disponibilidade e a proteção contra reservas duplicadas.</Text></View>
+      <Pressable style={styles.secondaryButton} onPress={()=>setPage('businessHub')}><Text style={styles.secondaryButtonText}>Voltar aos meus negócios</Text></Pressable>
+    </>;
+  }
+
+  function renderBusinessCreated() { return renderBusinessDashboard(); }
+
   function renderContent() {
+    if (publicBookingSlug) return <BusinessBooking slug={publicBookingSlug} />;
+    if (page === 'businessHub') return renderBusinessHub();
+    if (page === 'businessRegister') return renderBusinessRegistration();
+    if (page === 'businessCreated') return renderBusinessCreated();
+    if (page === 'businessDashboard') return renderBusinessDashboard();
     if (page === 'admin') return renderAdmin();
     if (page === 'group') return renderGroup();
     if (page === 'groupCategory') return renderModuleCategory();
@@ -5819,7 +7076,7 @@ async function handleLogoPress() {
   }
 
   // TELA DE CARREGAMENTO
-  if (authLoading) {
+  if (authLoading && !publicBookingSlug) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', alignItems: 'center' }}>
         <StatusBar barStyle="light-content" />
@@ -5834,7 +7091,7 @@ async function handleLogoPress() {
   }
 
   // TELA DE ENTRADA RÁPIDA — BIOMETRIA, PADRÃO OU SENHA
-  if (authUser && patternLocked) {
+  if (authUser && patternLocked && !publicBookingSlug) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', padding: 24 }}>
         <StatusBar barStyle="light-content" />
@@ -5931,6 +7188,14 @@ console.log('CARREGAMENTO:', authLoading);
             secureTextEntry
             style={{ backgroundColor: C.card, color: C.white, padding: 16, borderRadius: 12, marginBottom: 18 }}
           />
+
+          <Pressable
+            onPress={handleGoogleLogin}
+            disabled={authLoading}
+            style={{ backgroundColor: '#FFFFFF', padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 14, opacity: authLoading ? 0.6 : 1, borderWidth: 1, borderColor: '#D7DDE2' }}
+          >
+            <Text style={{ color: '#202124', fontWeight: '800', fontSize: 15 }}>G  Continuar com Google</Text>
+          </Pressable>
 
           <Pressable
             onPress={authMode === 'register' ? handleRegister : handleLogin}
@@ -6721,3 +7986,5 @@ const styles = StyleSheet.create({
     textAlign: 'center', marginTop: 3
   }
 });
+
+// OTA: fluxo de recuperação só abre para type=recovery.
