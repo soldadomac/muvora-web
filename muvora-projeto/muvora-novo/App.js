@@ -7744,3 +7744,5 @@ const styles = StyleSheet.create({
     textAlign: 'center', marginTop: 3
   }
 });
+
+// OTA: fluxo de recuperação só abre para type=recovery.
