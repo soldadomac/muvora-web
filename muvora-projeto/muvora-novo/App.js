@@ -700,7 +700,9 @@ async function handlePasswordRecovery() {
     const { error } = await supabase.auth.resetPasswordForEmail(
       authEmail.trim().toLowerCase(),
       {
-        redirectTo: 'https://muvora-web.pages.dev'
+        redirectTo: Platform.OS === 'web' && typeof window !== 'undefined'
+          ? window.location.origin + '/'
+          : 'https://muvora-web.pages.dev/'
       }
     );
 
@@ -1284,21 +1286,31 @@ async function handleLogout() {
     testConnection();
   }, []);
 
-  // Detecta o retorno do link de recuperação enviado pelo Supabase.
-  // O Expo Go entrega o endereço ao aplicativo por meio do Linking.
+  // Recuperação de senha: tratar somente links explícitos type=recovery.
+  // No site, aceitar domínio oficial e aliases do Cloudflare Pages.
   useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+
     let active = true;
 
     async function handleRecoveryUrl(url) {
       if (!url) return;
       try {
-        const queryPart = url.includes('?') ? url.split('?')[1].split('#')[0] : '';
-        const hashPart = url.includes('#') ? url.split('#')[1] : '';
+        const parsedUrl = new URL(url);
+        const isMuvoraPagesHost =
+          parsedUrl.protocol === 'https:' &&
+          (parsedUrl.hostname === 'muvora-web.pages.dev' ||
+            parsedUrl.hostname.endsWith('.muvora-web.pages.dev'));
+        if (!isMuvoraPagesHost) return;
+
+        const queryPart = parsedUrl.search ? parsedUrl.search.slice(1) : '';
+        const hashPart = parsedUrl.hash ? parsedUrl.hash.slice(1) : '';
         const params = new URLSearchParams([queryPart, hashPart].filter(Boolean).join('&'));
+        if (params.get('type') !== 'recovery' || !active) return;
+
         const accessToken = params.get('access_token');
         const refreshToken = params.get('refresh_token');
         const code = params.get('code');
-        const type = params.get('type');
 
         if (code) {
           const { error } = await supabase.auth.exchangeCodeForSession(code);
@@ -1309,33 +1321,12 @@ async function handleLogout() {
             refresh_token: refreshToken
           });
           if (error) throw error;
+        } else {
+          throw new Error('O link de recuperação está incompleto. Solicite um novo e-mail.');
         }
 
-        if (active && (type === 'recovery' || accessToken || code)) {
-          const isTravelRecovery = params.get('flow') === 'travel';
-          if (isTravelRecovery) {
-            setTravelRecoveryMode(true);
-            setPage('group');
-            setSelectedGroup(groups.find(item => item.id === 'travel'));
-            setSelectedModuleCategory('');
-            setActiveTab('Buscar');
-          } else {
-            setPage('resetPassword');
-            setAuthNewPassword('');
-            setAuthConfirmPassword('');
-            Alert.alert('Recuperação de senha', 'Agora crie uma nova senha para sua conta MUVORA.');
-          }
-        }
-      } catch (error) {
-        if (active) Alert.alert('Link de recuperação', error?.message || 'Não foi possível validar o link. Solicite um novo e-mail.');
-      }
-    }
-
-    Linking.getInitialURL().then(handleRecoveryUrl).catch(() => {});
-    const linkSubscription = Linking.addEventListener('url', event => handleRecoveryUrl(event.url));
-    const authSubscription = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'PASSWORD_RECOVERY' && active) {
-        const isTravelRecovery = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('flow') === 'travel';
+        if (!active) return;
+        const isTravelRecovery = params.get('flow') === 'travel';
         if (isTravelRecovery) {
           setTravelRecoveryMode(true);
           setPage('group');
@@ -1346,14 +1337,22 @@ async function handleLogout() {
           setPage('resetPassword');
           setAuthNewPassword('');
           setAuthConfirmPassword('');
+          Alert.alert('Recuperação de senha', 'Agora crie uma nova senha para sua conta MUVORA.');
         }
+
+        // Remove os tokens da barra de endereço para não reutilizar o link ao atualizar.
+        window.history.replaceState({}, document.title, parsedUrl.pathname + (isTravelRecovery ? '?flow=travel' : ''));
+      } catch (error) {
+        if (active) Alert.alert('Link de recuperação', error?.message || 'Não foi possível validar o link. Solicite um novo e-mail.');
       }
-    });
+    }
+
+    handleRecoveryUrl(window.location.href);
+    const linkSubscription = Linking.addEventListener('url', event => handleRecoveryUrl(event.url));
 
     return () => {
       active = false;
       linkSubscription?.remove?.();
-      authSubscription?.data?.subscription?.unsubscribe?.();
     };
   }, []);
 
@@ -4413,7 +4412,9 @@ async function handleLogoPress() {
     try {
       setTravelSaving(true);
       const { error } = await supabase.auth.resetPasswordForEmail(travelAuthEmail.trim(), {
-        redirectTo: 'https://muvora-web.pages.dev/?flow=travel'
+        redirectTo: (Platform.OS === 'web' && typeof window !== 'undefined'
+          ? window.location.origin
+          : 'https://muvora-web.pages.dev') + '/?flow=travel'
       });
       if (error) throw error;
       Alert.alert('E-mail enviado', 'Confira sua caixa de entrada, Spam e Promoções. Abra o link para cadastrar uma nova senha.');
