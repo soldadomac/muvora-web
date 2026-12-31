@@ -5906,6 +5906,28 @@ async function handleLogoPress() {
     }
   }
 
+  async function handleCancelPasswordRecovery() {
+    try {
+      setAuthLoading(true);
+      // Encerra apenas a sessão local criada pelo link de recuperação.
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch (error) {
+      console.log('Não foi possível encerrar a sessão de recuperação:', error?.message);
+    } finally {
+      passwordRecoveryPending.current = false;
+      setAuthNewPassword('');
+      setAuthConfirmPassword('');
+      setAuthFeedback(null);
+      setPatternLocked(false);
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+      setAuthMode('login');
+      setPage('login');
+      setAuthLoading(false);
+    }
+  }
+
   function renderAccountPasswordReset() {
     return (
       <SafeAreaView style={styles.safe}>
@@ -5960,6 +5982,15 @@ async function handleLogoPress() {
               />
               <Pressable style={styles.primaryButton} onPress={handleAccountPasswordUpdate} disabled={authLoading}>
                 <Text style={styles.primaryButtonText}>{authLoading ? 'SALVANDO...' : 'SALVAR NOVA SENHA'}</Text>
+              </Pressable>
+              <Pressable
+                onPress={handleCancelPasswordRecovery}
+                disabled={authLoading}
+                style={{ paddingVertical: 16, alignItems: 'center', marginTop: 8, opacity: authLoading ? 0.5 : 1 }}
+              >
+                <Text style={{ color: C.muted, fontSize: 12, fontWeight: '800', letterSpacing: 0.5 }}>
+                  CANCELAR OPERAÇÃO E VOLTAR AO LOGIN
+                </Text>
               </Pressable>
             </>
           )}
