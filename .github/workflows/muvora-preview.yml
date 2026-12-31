@@ -1,0 +1,55 @@
+name: MUVORA Teste - Atualizações OTA
+
+on:
+  push:
+    branches:
+      - teste-muvora-negocios
+    paths:
+      - "muvora-projeto/muvora-novo/**"
+      - ".github/workflows/muvora-preview.yml"
+  workflow_dispatch:
+    inputs:
+      acao:
+        description: "Escolha o que executar"
+        required: true
+        type: choice
+        options:
+          - build-inicial
+          - publicar-ota
+        default: build-inicial
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: muvora-projeto/muvora-novo
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: muvora-projeto/muvora-novo/package-lock.json
+
+      - name: Instalar dependências e alinhar expo-updates
+        run: |
+          npm install --no-audit --no-fund
+          npx expo install expo-updates
+
+      - name: Configurar autenticação Expo
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Gerar APK inicial com suporte OTA
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.acao == 'build-inicial' }}
+        run: eas build --platform android --profile preview --non-interactive
+
+      - name: Publicar atualização OTA no canal preview
+        if: ${{ (github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.acao == 'publicar-ota') }}
+        run: eas update --channel preview --platform android --message "Atualização automática do MUVORA Teste" --non-interactive
