@@ -1543,9 +1543,11 @@ async function handleLogout() {
 
         // Só processa tokens quando o link declara explicitamente recuperação.
         // Links de login (incluindo Google OAuth) são tratados pelo fluxo próprio.
-        if (active && type === 'recovery') {
-          passwordRecoveryPending.current = true;
-          setPage('resetPassword');
+        // A recuperação da conta principal é processada exclusivamente pelo
+        // callback global no início do App. Aqui tratamos somente a recuperação
+        // independente do módulo Viagens, evitando trocar o mesmo código PKCE
+        // duas vezes e criar estados/mensagens incorretos.
+        if (active && type === 'recovery' && params.get('flow') === 'travel') {
           if (code) {
             const { error } = await supabase.auth.exchangeCodeForSession(code);
             if (error) throw error;
@@ -1555,21 +1557,15 @@ async function handleLogout() {
               refresh_token: refreshToken
             });
             if (error) throw error;
+          } else {
+            throw new Error('O link de recuperação não trouxe uma sessão válida. Solicite um novo e-mail.');
           }
 
-          const isTravelRecovery = params.get('flow') === 'travel';
-          if (isTravelRecovery) {
-            setTravelRecoveryMode(true);
-            setPage('group');
-            setSelectedGroup(groups.find(item => item.id === 'travel'));
-            setSelectedModuleCategory('');
-            setActiveTab('Buscar');
-          } else {
-            setPage('resetPassword');
-            setAuthNewPassword('');
-            setAuthConfirmPassword('');
-            Alert.alert('Recuperação de senha', 'Agora crie uma nova senha para sua conta MUVORA.');
-          }
+          setTravelRecoveryMode(true);
+          setPage('group');
+          setSelectedGroup(groups.find(item => item.id === 'travel'));
+          setSelectedModuleCategory('');
+          setActiveTab('Buscar');
         }
       } catch (error) {
         if (active) Alert.alert('Link de recuperação', error?.message || 'Não foi possível validar o link. Solicite um novo e-mail.');
@@ -5936,7 +5932,7 @@ async function handleLogoPress() {
             </View>
           )}
 
-          {authFeedback?.type === 'success' ? (
+          {authFeedback?.type === 'success' && authFeedback?.title === 'Senha alterada com sucesso!' ? (
             <Pressable style={styles.primaryButton} onPress={() => { setAuthFeedback(null); setPage('home'); setActiveTab('Início'); }}>
               <Text style={styles.primaryButtonText}>CONTINUAR PARA A MUVORA</Text>
             </Pressable>
