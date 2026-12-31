@@ -1,12 +1,6 @@
 name: MUVORA Teste - Atualizações OTA
 
 on:
-  push:
-    branches:
-      - teste-muvora-negocios
-    paths:
-      - "muvora-projeto/muvora-novo/**"
-      - ".github/workflows/muvora-preview.yml"
   workflow_dispatch:
     inputs:
       acao:
@@ -47,9 +41,9 @@ jobs:
           token: ${{ secrets.EXPO_TOKEN }}
 
       - name: Gerar APK inicial com suporte OTA
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.acao == 'build-inicial' }}
+        if: ${{ inputs.acao == 'build-inicial' }}
         run: eas build --platform android --profile preview --non-interactive
 
       - name: Publicar atualização OTA no canal preview
-        if: ${{ (github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.acao == 'publicar-ota') }}
-        run: eas update --channel preview --platform android --message "Atualização automática do MUVORA Teste" --non-interactive
+        if: ${{ inputs.acao == 'publicar-ota' }}
+        run: eas update --channel preview --platform android --message "Atualização do MUVORA Teste" --non-interactive
