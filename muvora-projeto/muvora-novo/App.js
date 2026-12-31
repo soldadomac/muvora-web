@@ -6209,9 +6209,13 @@ async function handleLogoPress() {
 
 
 
+  function businessAgendaException() {
+    return businessExceptions.find(item => item.exception_date === businessAgendaDate && item.is_closed);
+  }
+
   function businessAgendaSlots() {
     const date = businessAgendaDate;
-    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || businessAgendaException()) return [];
     const weekday = new Date(date + 'T12:00:00').getDay();
     const hours = businessHours.find(item => Number(item.weekday) === weekday && !item.staff_id);
     if (!hours || hours.is_day_off || !hours.opens_at || !hours.closes_at) return [];
@@ -6675,7 +6679,11 @@ async function handleLogoPress() {
           }
         }} keyboardType="numeric" maxLength={10} placeholder="DD/MM/AAAA" placeholderTextColor="#82909B" style={{borderWidth:1,borderColor:C.border,borderRadius:12,padding:12,color:C.white,marginBottom:12}} />
         <Text style={{color:C.muted,marginBottom:12}}>Toque em um horário livre para bloquear ou em um bloqueio para liberar. Reservas de clientes não podem ser liberadas por aqui.</Text>
-        {businessAgendaSlots().length ? <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
+        {businessAgendaException() ? <View style={{backgroundColor:'#40242B',borderWidth:1,borderColor:'#A83A49',borderRadius:14,padding:18,alignItems:'center',marginBottom:8}}>
+          <Text style={{color:'#FF9EAA',fontSize:12,fontWeight:'900',letterSpacing:1}}>ESTABELECIMENTO FECHADO</Text>
+          <Text style={{color:C.white,fontSize:20,fontWeight:'900',textAlign:'center',marginTop:7}}>{businessAgendaException().title || 'FECHADO'}</Text>
+          <Text style={{color:'#E8B8BE',fontSize:12,marginTop:5}}>Não há horários de atendimento nesta data.</Text>
+        </View> : businessAgendaSlots().length ? <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
           {businessAgendaSlots().map(slot=>{
             const occupied=!!slot.appointment||!!slot.block;
             const label=slot.appointment?.customer_name || (slot.block?'OCUPADO':'LIVRE');
@@ -6685,11 +6693,13 @@ async function handleLogoPress() {
             </Pressable>;
           })}
         </View> : <Text style={{color:C.muted}}>Não há expediente configurado para este dia. Confira os horários de funcionamento.</Text>}
-        <View style={{flexDirection:'row',gap:8,marginTop:14}}>
-          <Pressable onPress={closeBusinessAgendaDay} style={{flex:1,borderWidth:1,borderColor:'#E32636',borderRadius:12,padding:12,alignItems:'center'}}><Text style={{color:'#FF3447',fontWeight:'900',textAlign:'center'}}>Fechar dia todo</Text></Pressable>
-          <Pressable onPress={releaseBusinessAgendaDay} style={{flex:1,borderWidth:1,borderColor:'#B9A52D',borderRadius:12,padding:12,alignItems:'center'}}><Text style={{color:'#F1D43B',fontWeight:'900',textAlign:'center'}}>Liberar dia todo</Text></Pressable>
-        </View>
-        <Text style={{color:C.white,fontSize:15,marginTop:14}}>Livres: <Text style={{color:C.green,fontWeight:'900'}}>{businessAgendaSlots().filter(slot=>!slot.appointment&&!slot.block).length}</Text> · Ocupados: <Text style={{color:'#FF3447',fontWeight:'900'}}>{businessAgendaSlots().filter(slot=>slot.appointment||slot.block).length}</Text></Text>
+        {!businessAgendaException() && <>
+          <View style={{flexDirection:'row',gap:8,marginTop:14}}>
+            <Pressable onPress={closeBusinessAgendaDay} style={{flex:1,borderWidth:1,borderColor:'#E32636',borderRadius:12,padding:12,alignItems:'center'}}><Text style={{color:'#FF3447',fontWeight:'900',textAlign:'center'}}>Fechar dia todo</Text></Pressable>
+            <Pressable onPress={releaseBusinessAgendaDay} style={{flex:1,borderWidth:1,borderColor:'#B9A52D',borderRadius:12,padding:12,alignItems:'center'}}><Text style={{color:'#F1D43B',fontWeight:'900',textAlign:'center'}}>Liberar dia todo</Text></Pressable>
+          </View>
+          <Text style={{color:C.white,fontSize:15,marginTop:14}}>Livres: <Text style={{color:C.green,fontWeight:'900'}}>{businessAgendaSlots().filter(slot=>!slot.appointment&&!slot.block).length}</Text> · Ocupados: <Text style={{color:'#FF3447',fontWeight:'900'}}>{businessAgendaSlots().filter(slot=>slot.appointment||slot.block).length}</Text></Text>
+        </>}
       </View>
 
       {businessSectionTitle('📆 Agendamentos recebidos', 'Reservas feitas pelos clientes diretamente pelo seu link.')}
