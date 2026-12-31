@@ -1353,11 +1353,19 @@ async function handleLogout() {
   // Detecta o retorno do link de recuperação enviado pelo Supabase.
   // O Expo Go entrega o endereço ao aplicativo por meio do Linking.
   useEffect(() => {
+    // A recuperação de senha está configurada para abrir o site HTTPS.
+    // Não processar links de recuperação dentro do app nativo evita que
+    // um link antigo seja confundido com o retorno atual do login Google.
+    if (Platform.OS !== 'web') return;
+
     let active = true;
 
     async function handleRecoveryUrl(url) {
-      if (!url || url.startsWith('muvora://google-auth') || googleOAuthPending.current) return;
+      if (!url || googleOAuthPending.current) return;
       try {
+        const parsedUrl = new URL(url);
+        if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== 'muvora-web.pages.dev') return;
+
         const queryPart = url.includes('?') ? url.split('?')[1].split('#')[0] : '';
         const hashPart = url.includes('#') ? url.split('#')[1] : '';
         const params = new URLSearchParams([queryPart, hashPart].filter(Boolean).join('&'));
