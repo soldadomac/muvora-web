@@ -20,6 +20,19 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "scheme": "muvora"
+    "scheme": "muvora",
+    "updates": {
+      "url": "https://u.expo.dev/67562baf-6243-4021-beb1-a6ce9283a7af",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "67562baf-6243-4021-beb1-a6ce9283a7af"
+      }
+    }
   }
 }
