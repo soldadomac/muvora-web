@@ -1414,6 +1414,7 @@ async function handleLogout() {
     }
 
     // Compatível com o domínio oficial e com os aliases de teste/desenvolvimento.
+    // A recuperação é validada no navegador antes de trocar a senha.
     // No navegador, lê o endereço atual diretamente para não depender
     // do comportamento do Linking na abertura inicial da página.
     if (typeof window !== 'undefined') {
