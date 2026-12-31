@@ -1351,18 +1351,20 @@ async function handleLogout() {
         const code = params.get('code');
         const type = params.get('type');
 
-        if (code) {
-          const { error } = await supabase.auth.exchangeCodeForSession(code);
-          if (error) throw error;
-        } else if (accessToken && refreshToken) {
-          const { error } = await supabase.auth.setSession({
-            access_token: accessToken,
-            refresh_token: refreshToken
-          });
-          if (error) throw error;
-        }
-
+        // Só processa tokens quando o link declara explicitamente recuperação.
+        // Links de login (incluindo Google OAuth) são tratados pelo fluxo próprio.
         if (active && type === 'recovery') {
+          if (code) {
+            const { error } = await supabase.auth.exchangeCodeForSession(code);
+            if (error) throw error;
+          } else if (accessToken && refreshToken) {
+            const { error } = await supabase.auth.setSession({
+              access_token: accessToken,
+              refresh_token: refreshToken
+            });
+            if (error) throw error;
+          }
+
           const isTravelRecovery = params.get('flow') === 'travel';
           if (isTravelRecovery) {
             setTravelRecoveryMode(true);
