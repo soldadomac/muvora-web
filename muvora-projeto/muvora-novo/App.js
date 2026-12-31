@@ -1386,27 +1386,14 @@ async function handleLogout() {
 
     Linking.getInitialURL().then(handleRecoveryUrl).catch(() => {});
     const linkSubscription = Linking.addEventListener('url', event => handleRecoveryUrl(event.url));
-    const authSubscription = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'PASSWORD_RECOVERY' && active) {
-        const isTravelRecovery = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('flow') === 'travel';
-        if (isTravelRecovery) {
-          setTravelRecoveryMode(true);
-          setPage('group');
-          setSelectedGroup(groups.find(item => item.id === 'travel'));
-          setSelectedModuleCategory('');
-          setActiveTab('Buscar');
-        } else {
-          setPage('resetPassword');
-          setAuthNewPassword('');
-          setAuthConfirmPassword('');
-        }
-      }
-    });
+    // A tela de recuperação é aberta exclusivamente pelo deep link
+    // que contém type=recovery, validado em handleRecoveryUrl acima.
+    // Não reagimos ao evento global PASSWORD_RECOVERY: ele pode ser emitido
+    // durante a restauração de sessão OAuth e confundir o login com recuperação.
 
     return () => {
       active = false;
       linkSubscription?.remove?.();
-      authSubscription?.data?.subscription?.unsubscribe?.();
     };
   }, []);
 
