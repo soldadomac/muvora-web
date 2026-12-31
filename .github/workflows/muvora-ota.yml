@@ -14,6 +14,9 @@ on:
       - ".github/workflows/muvora-ota.yml"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   publish:
     name: Publicar atualização OTA no canal de teste
@@ -30,8 +33,18 @@ jobs:
         with:
           node-version: 22
 
-      - name: Instalar dependências
+      - name: Instalar dependências e sincronizar lockfile
         run: npm install --no-audit --no-fund
+
+      - name: Salvar package-lock atualizado
+        run: |
+          if ! git diff --quiet -- muvora-projeto/muvora-novo/package-lock.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add muvora-projeto/muvora-novo/package-lock.json
+            git commit -m "Sincronizar dependências do MUVORA"
+            git push
+          fi
 
       - name: Publicar atualização OTA
         env:
