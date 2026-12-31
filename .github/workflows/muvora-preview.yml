@@ -23,19 +23,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: muvora-projeto/muvora-novo/package-lock.json
 
       - name: Instalar dependências e alinhar expo-updates
         run: |
           npm install --no-audit --no-fund
           npx expo install expo-updates
 
-      - name: Configurar autenticação Expo
-        uses: expo/expo-github-action@v8
-        with:
-          eas-version: latest
-          token: ${{ secrets.EXPO_TOKEN }}
-
       - name: Gerar APK inicial com suporte a atualizações OTA
-        run: eas build --platform android --profile preview --non-interactive
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: npx eas-cli@latest build --platform android --profile preview --non-interactive
