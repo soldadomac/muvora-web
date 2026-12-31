@@ -99,11 +99,13 @@ export default function BusinessBooking({ slug }) {
   useEffect(() => {
     if (!store?.id || store.status !== 'active' || !store.booking_enabled || !serviceId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       setSlots([]);
+      setScheduleException(null);
       setSelectedSlot(null);
       return;
     }
     if (staff.length && !staffId) {
       setSlots([]);
+      setScheduleException(null);
       setSelectedSlot(null);
       return;
     }
@@ -252,6 +254,7 @@ export default function BusinessBooking({ slug }) {
               } else {
                 setSelectedSlot(null);
                 setSlots([]);
+                setScheduleException(null);
               }
             }}
               keyboardType="numeric" maxLength={10}
