@@ -36,3 +36,5 @@ jobs:
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: npx eas-cli@latest update --channel preview --message "Atualização automática do ambiente de teste" --non-interactive
+
+# Publicar OTA após isolamento do fluxo de recuperação.
