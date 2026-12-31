@@ -1413,6 +1413,7 @@ async function handleLogout() {
       }
     }
 
+    // Compatível com o domínio oficial e com os aliases de teste/desenvolvimento.
     // No navegador, lê o endereço atual diretamente para não depender
     // do comportamento do Linking na abertura inicial da página.
     if (typeof window !== 'undefined') {
