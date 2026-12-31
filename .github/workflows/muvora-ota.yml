@@ -1,3 +1,4 @@
+# Evita evento global de recuperação durante OAuth Google.
 name: MUVORA Teste - Publicar atualização OTA
 
 on:
