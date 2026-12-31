@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   View, Text, TextInput, ScrollView, Pressable,
   StyleSheet, SafeAreaView, StatusBar, Alert, Image, Linking, Platform, BackHandler
@@ -9,6 +10,8 @@ import * as Location from 'expo-location';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { supabase } from './Supabase.js';
 import BusinessBooking from './BusinessBooking';
+
+const PASSWORD_RECOVERY_STORAGE_KEY = 'muvora_password_recovery_state_v1';
 
 const C = {
   bg: '#101820', card: '#1C2A34', border: '#2B3B46',
@@ -537,6 +540,7 @@ useEffect(() => {
         setAuthLoading(true);
         if (oauthError) throw new Error(oauthError);
 
+        await AsyncStorage.setItem(PASSWORD_RECOVERY_STORAGE_KEY, 'pending');
         if (code) {
           const { error } = await supabase.auth.exchangeCodeForSession(code);
           if (error) throw error;
@@ -646,10 +650,41 @@ useEffect(() => {
     setAuthUser(sessionUser);
 
     if (event === 'INITIAL_SESSION') {
-      applyInitialPatternLock(sessionUser);
+      // Recuperação pendente precisa sobreviver ao fechamento/reabertura do APK.
+      AsyncStorage.getItem(PASSWORD_RECOVERY_STORAGE_KEY).then(async recoveryState => {
+        if (!mounted) return;
+        if (recoveryState === 'pending' && sessionUser) {
+          passwordRecoveryPending.current = true;
+          passwordRecoveryCompleted.current = false;
+          setPatternLocked(false);
+          setPage('resetPassword');
+        } else {
+          passwordRecoveryPending.current = false;
+          passwordRecoveryCompleted.current = false;
+          if (recoveryState) {
+            await AsyncStorage.removeItem(PASSWORD_RECOVERY_STORAGE_KEY).catch(() => {});
+          }
+          applyInitialPatternLock(sessionUser);
+        }
+        setAuthLoading(false);
+      }).catch(error => {
+        console.log('Não foi possível verificar o estado da recuperação:', error?.message);
+        if (mounted) {
+          // Se não for possível validar o estado local, não concede acesso a uma sessão já aberta.
+          if (sessionUser) {
+            setAuthUser(null);
+            supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+          }
+          setAuthLoading(false);
+        }
+      });
+      return;
     } else if (event === 'PASSWORD_RECOVERY') {
       passwordRecoveryPending.current = true;
       passwordRecoveryCompleted.current = false;
+      AsyncStorage.setItem(PASSWORD_RECOVERY_STORAGE_KEY, 'pending').catch(error =>
+        console.log('Não foi possível persistir a recuperação pendente:', error?.message)
+      );
       setPatternLocked(false);
       setPage('resetPassword');
     } else if (event === 'SIGNED_IN') {
@@ -717,6 +752,7 @@ useEffect(() => {
         setAuthConfirmPassword('');
         setPage('resetPassword');
 
+        await AsyncStorage.setItem(PASSWORD_RECOVERY_STORAGE_KEY, 'pending');
         if (code) {
           const { error } = await supabase.auth.exchangeCodeForSession(code);
           if (error) throw error;
@@ -5920,6 +5956,8 @@ async function handleLogoPress() {
       setAuthFeedback(null);
       const { error } = await supabase.auth.updateUser({ password: authNewPassword });
       if (error) throw error;
+      await AsyncStorage.setItem(PASSWORD_RECOVERY_STORAGE_KEY, 'completed');
+      await AsyncStorage.removeItem(PASSWORD_RECOVERY_STORAGE_KEY);
       setAuthNewPassword('');
       setAuthConfirmPassword('');
       passwordRecoveryPending.current = false;
@@ -5955,6 +5993,8 @@ async function handleLogoPress() {
         throw new Error('A sessão temporária ainda está ativa. Tente sair novamente.');
       }
 
+      await AsyncStorage.setItem(PASSWORD_RECOVERY_STORAGE_KEY, 'completed');
+      await AsyncStorage.removeItem(PASSWORD_RECOVERY_STORAGE_KEY);
       passwordRecoveryPending.current = false;
       passwordRecoveryCompleted.current = false;
       setAuthUser(null);
