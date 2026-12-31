@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, TextInput, ScrollView, Pressable,
-  StyleSheet, SafeAreaView, StatusBar, Alert, Image, Linking, Platform
+  StyleSheet, SafeAreaView, StatusBar, Alert, Image, Linking, Platform, BackHandler
 } from 'react-native';
 
 import * as ImagePicker from 'expo-image-picker';
@@ -497,6 +497,7 @@ const [authFeedback, setAuthFeedback] = useState(null);
 // Evita que o retorno do OAuth do Google seja interpretado como recuperação de senha.
 const googleOAuthPending = useRef(false);
 const passwordRecoveryPending = useRef(false);
+const passwordRecoveryCompleted = useRef(false);
 const googleOAuthTimeout = useRef(null);
 const clearGoogleOAuthPending = () => {
   googleOAuthPending.current = false;
@@ -524,6 +525,7 @@ useEffect(() => {
   // para o evento SIGNED_IN não mandar o usuário de volta para Início/Login.
   if (recoveryType === 'recovery') {
     passwordRecoveryPending.current = true;
+    passwordRecoveryCompleted.current = false;
     setPatternLocked(false);
     setAuthFeedback(null);
     setAuthNewPassword('');
@@ -647,6 +649,7 @@ useEffect(() => {
       applyInitialPatternLock(sessionUser);
     } else if (event === 'PASSWORD_RECOVERY') {
       passwordRecoveryPending.current = true;
+      passwordRecoveryCompleted.current = false;
       setPatternLocked(false);
       setPage('resetPassword');
     } else if (event === 'SIGNED_IN') {
@@ -707,6 +710,7 @@ useEffect(() => {
       // Marcar o fluxo antes de trocar o código evita o redirecionamento para Início.
       if (type === 'recovery') {
         passwordRecoveryPending.current = true;
+        passwordRecoveryCompleted.current = false;
         setPatternLocked(false);
         setAuthFeedback(null);
         setAuthNewPassword('');
@@ -1173,6 +1177,35 @@ async function handleLogout() {
   const [statusBanco, setStatusBanco] = useState('Verificando conexão...');
   const [businessLogoBusy, setBusinessLogoBusy] = useState(false);
   const [page, setPage] = useState('home');
+
+  // Se a pessoa abandonar a tela de redefinição sem salvar a senha,
+  // cancelar automaticamente a sessão temporária de recuperação.
+  useEffect(() => {
+    if (page !== 'resetPassword' || !passwordRecoveryPending.current || passwordRecoveryCompleted.current) return;
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.history.pushState({ muvoraPasswordRecovery: true }, '', window.location.href);
+      const onBack = () => { cancelPasswordRecoveryAutomatically(); };
+      const onPageHide = () => {
+        if (passwordRecoveryPending.current && !passwordRecoveryCompleted.current) {
+          supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+        }
+      };
+      window.addEventListener('popstate', onBack);
+      window.addEventListener('pagehide', onPageHide);
+      return () => {
+        window.removeEventListener('popstate', onBack);
+        window.removeEventListener('pagehide', onPageHide);
+      };
+    }
+
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      cancelPasswordRecoveryAutomatically();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [page]);
+
   const [activeTab, setActiveTab] = useState('Início');
   const [selectedGroup, setSelectedGroup] = useState(null);
   const [selectedProduct, setSelectedProduct] = useState(null);
@@ -5890,6 +5923,7 @@ async function handleLogoPress() {
       setAuthNewPassword('');
       setAuthConfirmPassword('');
       passwordRecoveryPending.current = false;
+      passwordRecoveryCompleted.current = true;
       setAuthFeedback({
         type: 'success',
         title: 'Senha alterada com sucesso!',
@@ -5906,25 +5940,24 @@ async function handleLogoPress() {
     }
   }
 
-  async function handleCancelPasswordRecovery() {
+  async function cancelPasswordRecoveryAutomatically() {
+    if (!passwordRecoveryPending.current || passwordRecoveryCompleted.current) return;
+    passwordRecoveryPending.current = false;
     try {
-      setAuthLoading(true);
-      // Encerra apenas a sessão local criada pelo link de recuperação.
+      // Revoga a sessão temporária criada pelo link; não concede acesso à conta.
       await supabase.auth.signOut({ scope: 'local' });
     } catch (error) {
-      console.log('Não foi possível encerrar a sessão de recuperação:', error?.message);
+      console.log('Encerramento da recuperação abandonada:', error?.message);
     } finally {
-      passwordRecoveryPending.current = false;
       setAuthNewPassword('');
       setAuthConfirmPassword('');
       setAuthFeedback(null);
       setPatternLocked(false);
+      setAuthMode('login');
+      setPage('login');
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.history.replaceState({}, document.title, window.location.pathname);
       }
-      setAuthMode('login');
-      setPage('login');
-      setAuthLoading(false);
     }
   }
 
@@ -5982,15 +6015,6 @@ async function handleLogoPress() {
               />
               <Pressable style={styles.primaryButton} onPress={handleAccountPasswordUpdate} disabled={authLoading}>
                 <Text style={styles.primaryButtonText}>{authLoading ? 'SALVANDO...' : 'SALVAR NOVA SENHA'}</Text>
-              </Pressable>
-              <Pressable
-                onPress={handleCancelPasswordRecovery}
-                disabled={authLoading}
-                style={{ paddingVertical: 16, alignItems: 'center', marginTop: 8, opacity: authLoading ? 0.5 : 1 }}
-              >
-                <Text style={{ color: C.muted, fontSize: 12, fontWeight: '800', letterSpacing: 0.5 }}>
-                  CANCELAR OPERAÇÃO E VOLTAR AO LOGIN
-                </Text>
               </Pressable>
             </>
           )}
