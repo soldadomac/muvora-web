@@ -1362,7 +1362,7 @@ async function handleLogout() {
           if (error) throw error;
         }
 
-        if (active && (type === 'recovery' || accessToken || code)) {
+        if (active && type === 'recovery') {
           const isTravelRecovery = params.get('flow') === 'travel';
           if (isTravelRecovery) {
             setTravelRecoveryMode(true);
