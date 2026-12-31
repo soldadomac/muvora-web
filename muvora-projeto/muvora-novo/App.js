@@ -560,6 +560,36 @@ useEffect(() => {
   };
 }, []);
 
+// RETORNO DO LOGIN GOOGLE PARA O APLICATIVO ANDROID
+useEffect(() => {
+  const completeGoogleLogin = async (incomingUrl) => {
+    if (!incomingUrl || !incomingUrl.startsWith('muvora://google-auth')) return;
+    try {
+      const fragment = incomingUrl.includes('#') ? incomingUrl.split('#')[1] : '';
+      const params = new URLSearchParams(fragment);
+      const accessToken = params.get('access_token');
+      const refreshToken = params.get('refresh_token');
+      if (!accessToken || !refreshToken) {
+        const query = incomingUrl.includes('?') ? incomingUrl.split('?')[1].split('#')[0] : '';
+        const code = new URLSearchParams(query).get('code');
+        if (code) {
+          const { error } = await supabase.auth.exchangeCodeForSession(code);
+          if (error) throw error;
+          return;
+        }
+        throw new Error('O Google não retornou uma sessão válida. Tente novamente.');
+      }
+      const { error } = await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
+      if (error) throw error;
+    } catch (error) {
+      Alert.alert('Não foi possível entrar com Google', error?.message || 'Tente novamente.');
+    }
+  };
+  Linking.getInitialURL().then(completeGoogleLogin).catch(() => {});
+  const subscription = Linking.addEventListener('url', ({ url }) => completeGoogleLogin(url));
+  return () => subscription.remove();
+}, []);
+
 // Detectar links públicos /agendar/slug sem exigir autenticação
 useEffect(() => {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return;
@@ -636,6 +666,27 @@ async function handleLogin() {
     Alert.alert('Bem-vindo!', 'Você entrou na MUVORA.');
   } catch (error) {
     Alert.alert('Não foi possível entrar', error.message);
+  } finally {
+    setAuthLoading(false);
+  }
+}
+
+// ENTRAR / CADASTRAR COM GOOGLE
+async function handleGoogleLogin() {
+  try {
+    setAuthLoading(true);
+    const isWeb = Platform.OS === 'web';
+    const redirectTo = isWeb
+      ? 'https://teste-muvora-negocios.muvora-web.pages.dev/'
+      : 'muvora://google-auth';
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo, skipBrowserRedirect: !isWeb, queryParams: { prompt: 'select_account' } }
+    });
+    if (error) throw error;
+    if (!isWeb && data?.url) await Linking.openURL(data.url);
+  } catch (error) {
+    Alert.alert('Login com Google', error?.message || 'Não foi possível iniciar o acesso com Google.');
   } finally {
     setAuthLoading(false);
   }
@@ -6895,6 +6946,14 @@ console.log('CARREGAMENTO:', authLoading);
             secureTextEntry
             style={{ backgroundColor: C.card, color: C.white, padding: 16, borderRadius: 12, marginBottom: 18 }}
           />
+
+          <Pressable
+            onPress={handleGoogleLogin}
+            disabled={authLoading}
+            style={{ backgroundColor: '#FFFFFF', padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 14, opacity: authLoading ? 0.6 : 1, borderWidth: 1, borderColor: '#D7DDE2' }}
+          >
+            <Text style={{ color: '#202124', fontWeight: '800', fontSize: 15 }}>G  Continuar com Google</Text>
+          </Pressable>
 
           <Pressable
             onPress={authMode === 'register' ? handleRegister : handleLogin}
