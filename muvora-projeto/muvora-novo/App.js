@@ -11,7 +11,6 @@ import * as Location from 'expo-location';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { supabase } from './Supabase.js';
 import BusinessBooking from './BusinessBooking';
-import AuthCaptcha from './AuthCaptcha';
 
 const PASSWORD_RECOVERY_STORAGE_KEY = 'muvora_password_recovery_state_v1';
 const MARKETPLACE_PAGE_SIZE = 20;
@@ -479,9 +478,6 @@ const [profilePhotoUploading, setProfilePhotoUploading] = useState(false);
 const [authNewPassword, setAuthNewPassword] = useState('');
 const [authConfirmPassword, setAuthConfirmPassword] = useState('');
 const [authFeedback, setAuthFeedback] = useState(null);
-const [captchaToken, setCaptchaToken] = useState(null);
-const [captchaMarkUsed, setCaptchaMarkUsed] = useState(null);
-const [captchaKey, setCaptchaKey] = useState(0);
 // Evita que o retorno do OAuth do Google seja interpretado como recuperação de senha.
 const googleOAuthPending = useRef(false);
 const passwordRecoveryPending = useRef(false);
@@ -849,22 +845,15 @@ async function handleLogin() {
     return;
   }
 
-  if (!captchaToken) {
-    Alert.alert('Verificação necessária', 'Conclua a verificação de segurança antes de entrar.');
-    return;
-  }
-
   try {
     setAuthLoading(true);
 
     const { data, error } = await supabase.auth.signInWithPassword({
       email: authEmail.trim().toLowerCase(),
       password: authPassword,
-      options: { captchaToken }
     });
 
     if (error) throw error;
-    captchaMarkUsed?.();
 
     setPatternLocked(false);
     setAuthUser(data.user);
@@ -876,20 +865,11 @@ async function handleLogin() {
     Alert.alert('Não foi possível entrar', error.message);
   } finally {
     setAuthLoading(false);
-    setCaptchaToken(null);
-    setCaptchaMarkUsed(null);
-    setCaptchaKey(key => key + 1);
   }
 }
 
 // ENTRAR / CADASTRAR COM GOOGLE
 async function handleGoogleLogin() {
-  // O fluxo OAuth não pode ser iniciado antes da verificação visível.
-  if (!captchaToken) {
-    Alert.alert('Verificação necessária', 'Conclua a verificação de segurança antes de continuar com o Google.');
-    return;
-  }
-
   try {
     setAuthLoading(true);
     googleOAuthPending.current = true;
@@ -924,11 +904,6 @@ async function handleRegister() {
     Alert.alert('Senha inválida', 'Use pelo menos 6 caracteres.');
     return;
   }
-  if (!captchaToken) {
-    Alert.alert('Verificação necessária', 'Conclua a verificação de segurança antes de criar sua conta.');
-    return;
-  }
-
   try {
     setAuthLoading(true);
 
@@ -939,12 +914,10 @@ async function handleRegister() {
         data: {
           full_name: authName.trim()
         },
-        captchaToken
       }
     });
 
     if (error) throw error;
-    captchaMarkUsed?.();
 
     if (data.session) {
       setAuthUser(data.user);
@@ -961,9 +934,6 @@ async function handleRegister() {
     Alert.alert('Erro no cadastro', error.message);
   } finally {
     setAuthLoading(false);
-    setCaptchaToken(null);
-    setCaptchaMarkUsed(null);
-    setCaptchaKey(key => key + 1);
   }
 }
 
@@ -971,11 +941,6 @@ async function handleRegister() {
 async function handlePasswordRecovery() {
   if (!authEmail.trim()) {
     setAuthFeedback({ type: 'error', title: 'E-mail necessário', message: 'Informe seu e-mail para receber o link de recuperação.' });
-    return;
-  }
-
-  if (!captchaToken) {
-    setAuthFeedback({ type: 'error', title: 'Verificação necessária', message: 'Conclua a verificação de segurança antes de solicitar a recuperação.' });
     return;
   }
 
@@ -989,12 +954,10 @@ async function handlePasswordRecovery() {
         redirectTo: Platform.OS === 'web' && typeof window !== 'undefined'
           ? window.location.origin + '/?type=recovery'
           : 'muvora://google-auth',
-        captchaToken
       }
     );
 
     if (error) throw error;
-    captchaMarkUsed?.();
 
     setAuthFeedback({
       type: 'success',
@@ -1009,9 +972,6 @@ async function handlePasswordRecovery() {
     });
   } finally {
     setAuthLoading(false);
-    setCaptchaToken(null);
-    setCaptchaMarkUsed(null);
-    setCaptchaKey(key => key + 1);
   }
 }
 
@@ -7456,24 +7416,18 @@ console.log('CARREGAMENTO:', authLoading);
             style={{ backgroundColor: C.card, color: C.white, padding: 16, borderRadius: 12, marginBottom: 18 }}
           />
 
-          <AuthCaptcha
-            key={captchaKey}
-            siteKey="a0eea978-17ba-4f80-bb94-8a681a9a65cc"
-            onToken={(token, markUsed) => { setCaptchaToken(token); setCaptchaMarkUsed(() => markUsed || null); }}
-          />
-
           <Pressable
             onPress={handleGoogleLogin}
-            disabled={authLoading || !captchaToken}
-            style={{ backgroundColor: '#FFFFFF', padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 14, opacity: authLoading || !captchaToken ? 0.55 : 1, borderWidth: 1, borderColor: '#D7DDE2' }}
+            disabled={authLoading}
+            style={{ backgroundColor: '#FFFFFF', padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 14, opacity: authLoading ? 0.55 : 1, borderWidth: 1, borderColor: '#D7DDE2' }}
           >
             <Text style={{ color: '#202124', fontWeight: '800', fontSize: 15 }}>G  Continuar com Google</Text>
           </Pressable>
 
           <Pressable
             onPress={authMode === 'register' ? handleRegister : handleLogin}
-            disabled={authLoading || !captchaToken}
-            style={{ backgroundColor: C.green, padding: 17, borderRadius: 12, alignItems: 'center', opacity: authLoading || !captchaToken ? 0.55 : 1 }}
+            disabled={authLoading}
+            style={{ backgroundColor: C.green, padding: 17, borderRadius: 12, alignItems: 'center', opacity: authLoading ? 0.55 : 1 }}
           >
             <Text style={{ color: '#101820', fontWeight: 'bold', fontSize: 16 }}>
               {authMode === 'register' ? 'CRIAR CONTA' : 'ENTRAR'}
@@ -7491,7 +7445,7 @@ console.log('CARREGAMENTO:', authLoading);
 
           {authMode === 'login' && (
             <>
-              <Pressable onPress={handlePasswordRecovery} disabled={authLoading || !captchaToken} style={{ padding: 16, alignItems: 'center', opacity: authLoading || !captchaToken ? 0.6 : 1 }}>
+              <Pressable onPress={handlePasswordRecovery} disabled={authLoading} style={{ padding: 16, alignItems: 'center', opacity: authLoading ? 0.6 : 1 }}>
                 <Text style={{ color: C.green }}>{authLoading ? 'Enviando...' : 'Esqueci minha senha'}</Text>
               </Pressable>
               {authFeedback && (
@@ -7513,7 +7467,7 @@ console.log('CARREGAMENTO:', authLoading);
           )}
 
           <Pressable
-            onPress={() => { setAuthMode(authMode === 'login' ? 'register' : 'login'); setCaptchaToken(null); setCaptchaKey(key => key + 1); }}
+            onPress={() => setAuthMode(authMode === 'login' ? 'register' : 'login')}
             style={{ padding: 14, alignItems: 'center' }}
           >
             <Text style={{ color: C.white }}>
