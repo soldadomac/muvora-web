@@ -1,15 +1,17 @@
 import React, { useRef, useState } from 'react';
-import { View, Text } from 'react-native';
 import HCaptcha from '@hcaptcha/react-hcaptcha';
 
+// Web-only implementation: keep the hCaptcha widget in ordinary DOM elements.
+// React Native Web wrappers can apply layout/overflow rules that interfere with
+// the third-party iframe used by hCaptcha.
 export default function AuthCaptcha({ siteKey, onToken }) {
   const captchaRef = useRef(null);
   const [loadState, setLoadState] = useState('loading');
 
-  function handleVerify(token) {
+  function handleVerify(token, eKey) {
     if (token) {
-      setLoadState('ready');
-      onToken?.(token);
+      setLoadState('verified');
+      onToken?.(token, eKey);
     }
   }
 
@@ -19,58 +21,73 @@ export default function AuthCaptcha({ siteKey, onToken }) {
     console.warn('[MUVORA hCaptcha] Falha ao carregar/verificar:', error);
   }
 
-  return (
-    <View
-      style={{
-        width: '100%',
-        minHeight: 112,
+  return React.createElement(
+    'div',
+    {
+      style: {
+        display: 'flex',
+        flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'flex-start',
-        alignSelf: 'center',
+        width: '100%',
+        minHeight: 112,
         marginBottom: 18,
         overflow: 'visible',
-        zIndex: 10
-      }}
-    >
-      <View
-        style={{
-          width: 304,
-          minHeight: 78,
+        position: 'relative',
+        zIndex: 20
+      }
+    },
+    React.createElement(
+      'div',
+      {
+        style: {
+          display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
+          width: 304,
+          minWidth: 304,
+          minHeight: 78,
           overflow: 'visible'
-        }}
-      >
-        <HCaptcha
-          ref={captchaRef}
-          sitekey={siteKey}
-          size="normal"
-          theme="dark"
-          languageOverride="pt"
-          onLoad={() => setLoadState('ready')}
-          onVerify={handleVerify}
-          onExpire={() => {
-            setLoadState('ready');
-            onToken?.(null);
-          }}
-          onError={handleError}
-        />
-      </View>
-
-      <Text
-        style={{
+        }
+      },
+      React.createElement(HCaptcha, {
+        ref: captchaRef,
+        sitekey: siteKey,
+        size: 'normal',
+        theme: 'dark',
+        languageOverride: 'pt',
+        reCaptchaCompat: false,
+        onLoad: () => setLoadState('ready'),
+        onReady: () => setLoadState('ready'),
+        onVerify: handleVerify,
+        onExpire: () => {
+          setLoadState('ready');
+          onToken?.(null);
+        },
+        onError: handleError
+      })
+    ),
+    React.createElement(
+      'div',
+      {
+        role: 'status',
+        'aria-live': 'polite',
+        style: {
           color: loadState === 'error' ? '#FF9AA5' : '#9BAAB5',
           fontSize: 11,
+          lineHeight: '16px',
           marginTop: 7,
-          textAlign: 'center'
-        }}
-      >
-        {loadState === 'loading'
-          ? 'Carregando verificação de segurança...'
-          : loadState === 'error'
-            ? 'Não foi possível carregar o hCaptcha. Verifique a conexão e tente novamente.'
-            : 'Verificação de segurança hCaptcha'}
-      </Text>
-    </View>
+          textAlign: 'center',
+          minHeight: 16
+        }
+      },
+      loadState === 'loading'
+        ? 'Carregando verificação de segurança...'
+        : loadState === 'error'
+          ? 'Não foi possível carregar o hCaptcha. Verifique a conexão e tente novamente.'
+          : loadState === 'verified'
+            ? 'Verificação concluída.'
+            : 'Verificação de segurança hCaptcha'
+    )
   );
 }
