@@ -1208,6 +1208,7 @@ async function handleLogout() {
   const [adminSection, setAdminSection] = useState('');
   const [adminRecords, setAdminRecords] = useState([]);
   const [adminSelectedTicketId, setAdminSelectedTicketId] = useState(null);
+  const [adminSupportSearch, setAdminSupportSearch] = useState('');
   const [adminSupportMessages, setAdminSupportMessages] = useState([]);
   const [adminSupportMessagesLoading, setAdminSupportMessagesLoading] = useState(false);
   const [adminSupportMessagesError, setAdminSupportMessagesError] = useState('');
@@ -1226,6 +1227,7 @@ async function handleLogout() {
     setAdminOperations({});
     setAdminRecords([]);
     setAdminSelectedTicketId(null);
+    setAdminSupportSearch('');
     setAdminSupportMessages([]);
     setAdminSupportMessagesError('');
     setAdminSection('');
@@ -5967,6 +5969,11 @@ async function handleLogoPress() {
     setAdminSectionLoading(true);
     setAdminSectionError('');
     setAdminRecords([]);
+    if (section !== 'support') {
+      setAdminSelectedTicketId(null);
+      setAdminSupportMessages([]);
+      setAdminSupportMessagesError('');
+    }
     try {
       const { data, error } = await supabase.rpc(request[0], request[1]);
       if (error) throw error;
@@ -6204,13 +6211,45 @@ async function handleLogoPress() {
                 ))}
               </View>
             )}
+            {adminSection === 'support' && (
+              <View style={{ marginBottom: 12 }}>
+                <TextInput
+                  value={adminSupportSearch}
+                  onChangeText={setAdminSupportSearch}
+                  placeholder="Buscar por assunto, usuário, categoria ou mensagem..."
+                  placeholderTextColor={C.muted}
+                  style={{ backgroundColor: C.card, color: C.white, borderColor: C.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 13, paddingVertical: 11, fontSize: 13 }}
+                  autoCapitalize="none"
+                />
+                <Text style={styles.noticeText}>A busca filtra os chamados carregados nesta página. Use os filtros e a paginação para ampliar a consulta.</Text>
+              </View>
+            )}
             <Text style={styles.noticeText}>Exibindo até 30 registros por página. Use a navegação para consultar os próximos.</Text>
             {adminSectionLoading ? <Text style={styles.noticeText}>Carregando registros...</Text> : null}
             {!!adminSectionError ? <Text style={styles.noticeText}>{adminSectionError}</Text> : null}
             {!adminSectionLoading && !adminSectionError && adminRecords.length === 0 ? <Text style={styles.noticeText}>Nenhum registro encontrado nesta consulta.</Text> : null}
-            {adminRecords.map((record, index) => (
+            {adminSection === 'support' && !adminSectionLoading && !adminSectionError && adminRecords.length > 0 &&
+              !adminRecords.some(record => normalizeComparisonText([record.subject, record.description, record.user_name, record.category, record.priority, record.ticket_status].join(' ')).includes(normalizeComparisonText(adminSupportSearch))) &&
+              normalizeComparisonText(adminSupportSearch).length > 0 ? <Text style={styles.noticeText}>Nenhum chamado corresponde à busca nesta página.</Text> : null}
+            {(adminSection === 'support'
+              ? adminRecords
+                  .filter(record => normalizeComparisonText([record.subject, record.description, record.user_name, record.category, record.priority, record.ticket_status].join(' ')).includes(normalizeComparisonText(adminSupportSearch)))
+                  .sort((a, b) => {
+                    const rank = value => ({ urgent: 0, high: 1, medium: 2, normal: 2, low: 3 }[String(value || '').toLowerCase()] ?? 4);
+                    return rank(a.priority) - rank(b.priority) || new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0);
+                  })
+              : adminRecords).map((record, index) => (
               <View style={styles.adminAdCard} key={record.id || record.user_id || record.store_id || record.campaign_id || record.transaction_id || record.report_id || record.ticket_id || record.event_id || record.log_id || record.notification_id || index}>
-                {Object.entries(record).slice(0, 9).map(([key, value]) => (
+                {adminSection === 'support' ? (
+                  <>
+                    <Text style={{ color: C.white, fontWeight: '900', fontSize: 15 }}>{record.subject || 'Chamado sem assunto'}</Text>
+                    <Text style={styles.orderInfo}>Solicitante: {record.user_name || record.user_id || 'Usuário não identificado'}</Text>
+                    <Text style={styles.orderInfo}>Categoria: {record.category || '—'} · Prioridade: {record.priority || '—'}</Text>
+                    <Text style={styles.orderInfo}>Status: {adminStatusLabel(record.ticket_status || record.status || 'pending')}</Text>
+                    <Text style={styles.orderInfo}>Criado: {adminDisplayValue(record.created_at)} · Atualizado: {adminDisplayValue(record.updated_at)}</Text>
+                    {!!record.description ? <Text style={{ color: C.white, fontSize: 12, lineHeight: 18, marginTop: 8 }}>{record.description}</Text> : null}
+                  </>
+                ) : Object.entries(record).slice(0, 9).map(([key, value]) => (
                   <Text style={styles.orderInfo} key={key}>{key.replace(/_/g, ' ')}: {adminDisplayValue(value)}</Text>
                 ))}
                 {adminSection === 'support' && !!record.ticket_id && (
