@@ -6222,6 +6222,16 @@ async function handleLogoPress() {
                   autoCapitalize="none"
                 />
                 <Text style={styles.noticeText}>A busca filtra os chamados carregados nesta página. Use os filtros e a paginação para ampliar a consulta.</Text>
+                <View style={{ marginTop: 12, padding: 12, backgroundColor: '#14232D', borderRadius: 12, borderWidth: 1, borderColor: C.border }}>
+                  <Text style={{ color: C.green, fontSize: 12, fontWeight: '900', marginBottom: 9 }}>Visão rápida desta página</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {adminMetricCard('🎫', 'Chamados carregados', adminRecords.length)}
+                    {adminMetricCard('🚨', 'Prioridade urgente/alta', adminRecords.filter(item => ['urgent', 'high'].includes(String(item.priority || '').toLowerCase())).length)}
+                    {adminMetricCard('🕓', 'Em aberto', adminRecords.filter(item => ['pending', 'open', 'in_progress', 'in progress', 'awaiting_response', 'awaiting response'].includes(String(item.ticket_status || item.status || '').toLowerCase())).length)}
+                    {adminMetricCard('✅', 'Resolvidos/fechados', adminRecords.filter(item => ['resolved', 'closed', 'completed'].includes(String(item.ticket_status || item.status || '').toLowerCase())).length)}
+                  </View>
+                  <Text style={styles.noticeText}>Os números acima consideram somente os chamados carregados nesta página, respeitando o filtro de status atual.</Text>
+                </View>
               </View>
             )}
             <Text style={styles.noticeText}>Exibindo até 30 registros por página. Use a navegação para consultar os próximos.</Text>
