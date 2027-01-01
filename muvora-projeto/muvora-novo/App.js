@@ -884,6 +884,12 @@ async function handleLogin() {
 
 // ENTRAR / CADASTRAR COM GOOGLE
 async function handleGoogleLogin() {
+  // O fluxo OAuth não pode ser iniciado antes da verificação visível.
+  if (!captchaToken) {
+    Alert.alert('Verificação necessária', 'Conclua a verificação de segurança antes de continuar com o Google.');
+    return;
+  }
+
   try {
     setAuthLoading(true);
     googleOAuthPending.current = true;
@@ -7458,8 +7464,8 @@ console.log('CARREGAMENTO:', authLoading);
 
           <Pressable
             onPress={handleGoogleLogin}
-            disabled={authLoading}
-            style={{ backgroundColor: '#FFFFFF', padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 14, opacity: authLoading ? 0.6 : 1, borderWidth: 1, borderColor: '#D7DDE2' }}
+            disabled={authLoading || !captchaToken}
+            style={{ backgroundColor: '#FFFFFF', padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 14, opacity: authLoading || !captchaToken ? 0.55 : 1, borderWidth: 1, borderColor: '#D7DDE2' }}
           >
             <Text style={{ color: '#202124', fontWeight: '800', fontSize: 15 }}>G  Continuar com Google</Text>
           </Pressable>
