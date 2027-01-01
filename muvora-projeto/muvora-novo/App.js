@@ -480,6 +480,7 @@ const [authNewPassword, setAuthNewPassword] = useState('');
 const [authConfirmPassword, setAuthConfirmPassword] = useState('');
 const [authFeedback, setAuthFeedback] = useState(null);
 const [captchaToken, setCaptchaToken] = useState(null);
+const [captchaMarkUsed, setCaptchaMarkUsed] = useState(null);
 const [captchaKey, setCaptchaKey] = useState(0);
 // Evita que o retorno do OAuth do Google seja interpretado como recuperação de senha.
 const googleOAuthPending = useRef(false);
@@ -863,6 +864,7 @@ async function handleLogin() {
     });
 
     if (error) throw error;
+    captchaMarkUsed?.();
 
     setPatternLocked(false);
     setAuthUser(data.user);
@@ -875,6 +877,7 @@ async function handleLogin() {
   } finally {
     setAuthLoading(false);
     setCaptchaToken(null);
+    setCaptchaMarkUsed(null);
     setCaptchaKey(key => key + 1);
   }
 }
@@ -935,6 +938,7 @@ async function handleRegister() {
     });
 
     if (error) throw error;
+    captchaMarkUsed?.();
 
     if (data.session) {
       setAuthUser(data.user);
@@ -983,6 +987,7 @@ async function handlePasswordRecovery() {
     );
 
     if (error) throw error;
+    captchaMarkUsed?.();
 
     setAuthFeedback({
       type: 'success',
@@ -7446,7 +7451,7 @@ console.log('CARREGAMENTO:', authLoading);
           <AuthCaptcha
             key={captchaKey}
             siteKey="a0eea978-17ba-4f80-bb94-8a681a9a65cc"
-            onToken={setCaptchaToken}
+            onToken={(token, markUsed) => { setCaptchaToken(token); setCaptchaMarkUsed(() => markUsed || null); }}
           />
 
           <Pressable
