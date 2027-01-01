@@ -42,14 +42,9 @@ function loadHCaptchaApi() {
         if (window.hcaptcha && typeof window.hcaptcha.render === 'function') {
           finish(null);
         } else {
-          const timeoutId = window.setTimeout(() => {
+          window.setTimeout(() => {
             finish(new Error('O hCaptcha demorou para inicializar. Verifique bloqueadores de conteúdo ou a conexão.'));
           }, 15000);
-          const previous = window[READY_CALLBACK];
-          window[READY_CALLBACK] = () => {
-            window.clearTimeout(timeoutId);
-            previous?.();
-          };
         }
         return;
       }
