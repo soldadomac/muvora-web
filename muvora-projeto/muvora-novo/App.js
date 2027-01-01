@@ -4141,7 +4141,7 @@ async function handleLogoPress() {
                   <Image
                     source={{ uri: typeof images[0] === 'string' ? images[0] : images[0].uri }}
                     style={styles.productSingleImage}
-                    resizeMode="contain"
+                    resizeMode="cover"
                   />
                 </View>
               ) : (
@@ -4160,7 +4160,7 @@ async function handleLogoPress() {
                       <Image
                         source={{ uri: typeof img === 'string' ? img : img.uri }}
                         style={styles.productDetailImage}
-                        resizeMode="contain"
+                        resizeMode="cover"
                       />
                     </View>
                   ))}
@@ -7783,22 +7783,22 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center'
   },
   productSingleImage: {
-    width: '100%', height: 210, alignSelf: 'center', borderRadius: 12,
+    width: '100%', height: 250, alignSelf: 'center', borderRadius: 12,
     backgroundColor: '#101820'
   },
   productGalleryScroll: {
-    width: '100%', alignSelf: 'center', height: 178, flexGrow: 0
+    width: '100%', alignSelf: 'center', height: 198, flexGrow: 0
   },
   productGalleryContent: {
     width: '100%', alignItems: 'center', justifyContent: 'center',
     flexGrow: 1, paddingHorizontal: 0
   },
   productDetailImageWrap: {
-    width: '100%', minWidth: '100%', height: 178, flexShrink: 0,
+    width: '100%', minWidth: '100%', height: 198, flexShrink: 0,
     alignItems: 'center', justifyContent: 'center'
   },
   productDetailImage: {
-    width: '100%', height: 165, alignSelf: 'center',
+    width: '100%', height: 185, alignSelf: 'center',
     borderRadius: 12,
     backgroundColor: '#101820'
   },
