@@ -6594,6 +6594,13 @@ async function handleLogoPress() {
           postal_code: businessForm.postal_code.trim() || null,
           gps_latitude: businessForm.gps_latitude,
           gps_longitude: businessForm.gps_longitude,
+          timezone: (() => {
+            try {
+              return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Porto_Velho';
+            } catch (error) {
+              return 'America/Porto_Velho';
+            }
+          })(),
           city: businessForm.city.trim(),
           state: businessForm.state.trim().toUpperCase(),
           description: businessForm.description.trim() || null,
