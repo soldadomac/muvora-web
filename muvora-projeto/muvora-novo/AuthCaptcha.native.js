@@ -20,7 +20,7 @@ export default function AuthCaptcha({ siteKey, onToken }) {
       captchaRef.current?.hide?.();
       setVerified(true);
       onToken?.(message, event.markUsed);
-    } else if (message !== 'loading' && message !== 'expired') {
+    } else if (message !== 'loading') {
       setVerified(false);
       onToken?.(null);
     }
