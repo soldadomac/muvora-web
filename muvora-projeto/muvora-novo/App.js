@@ -6560,8 +6560,8 @@ async function handleLogoPress() {
         missing.length ? 'Localização parcial' : 'Localização encontrada',
         (formattedAddress || 'Endereço identificado pelo GPS.') +
           (missing.length
-            ? `\\n\\nNão foi possível identificar: ${missing.join(', ')}. Complete os campos que faltarem.`
-            : '\\n\\nEndereço preenchido. Confira os dados antes de cadastrar.')
+            ? `\n\nNão foi possível identificar: ${missing.join(', ')}. Complete os campos que faltarem.`
+            : '\n\nEndereço preenchido. Confira os dados antes de cadastrar.')
       );
     } catch (error) {
       Alert.alert('Não foi possível localizar', error?.message || 'Ative o GPS e tente novamente.');
