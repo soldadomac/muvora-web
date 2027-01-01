@@ -11,12 +11,21 @@ const COLORS = {
   darkGreen: '#16443F', red: '#FF9EAA'
 };
 
-function localDateInPortoVelho() {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Porto_Velho', year: 'numeric', month: '2-digit', day: '2-digit'
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return values.year + '-' + values.month + '-' + values.day;
+function localDateInTimezone(timeZone = 'America/Porto_Velho') {
+  let safeTimeZone = timeZone || 'America/Porto_Velho';
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: safeTimeZone, year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date());
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return values.year + '-' + values.month + '-' + values.day;
+  } catch (error) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Porto_Velho', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date());
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return values.year + '-' + values.month + '-' + values.day;
+  }
 }
 
 function formatDateBR(isoDate) {
@@ -49,8 +58,8 @@ export default function BusinessBooking({ slug }) {
   const [store, setStore] = useState(null);
   const [services, setServices] = useState([]);
   const [staff, setStaff] = useState([]);
-  const [date, setDate] = useState(localDateInPortoVelho);
-  const [dateInput, setDateInput] = useState(formatDateBR(localDateInPortoVelho()));
+  const [date, setDate] = useState(() => localDateInTimezone());
+  const [dateInput, setDateInput] = useState(() => formatDateBR(localDateInTimezone()));
   const [serviceId, setServiceId] = useState('');
   const [staffId, setStaffId] = useState('');
   const [slots, setSlots] = useState([]);
@@ -142,6 +151,14 @@ export default function BusinessBooking({ slug }) {
     loadSlots();
     return () => { alive = false; };
   }, [store?.id, store?.status, store?.booking_enabled, slug, date, serviceId, staffId, staff.length]);
+
+  useEffect(() => {
+    if (!store?.id) return;
+    const businessLocalDate = localDateInTimezone(store.timezone || 'America/Porto_Velho');
+    setDate(businessLocalDate);
+    setDateInput(formatDateBR(businessLocalDate));
+    setSelectedSlot(null);
+  }, [store?.id, store?.timezone]);
 
   const selectedService = useMemo(() => services.find(item => item.id === serviceId), [services, serviceId]);
   const formatTime = value => {
@@ -308,7 +325,7 @@ export default function BusinessBooking({ slug }) {
               <TextInput value={customerPhone} onChangeText={setCustomerPhone} keyboardType="phone-pad"
                 placeholder="WhatsApp com DDD" placeholderTextColor="#82909B" style={styles.input} />
               {selectedSlot && <View style={styles.infoBox}><Text style={styles.bodyCenter}>
-                {selectedService?.name} · {new Date(selectedSlot.slot_start).toLocaleDateString('pt-BR')} às {formatTime(selectedSlot.slot_start)}
+                {selectedService?.name} · {new Date(selectedSlot.slot_start).toLocaleDateString('pt-BR', { timeZone: store?.timezone || 'America/Porto_Velho' })} às {formatTime(selectedSlot.slot_start)}
               </Text></View>}
               <Pressable disabled={saving || !selectedSlot} onPress={confirmBooking}
                 style={[styles.primaryButton, (saving || !selectedSlot) && { opacity: 0.5 }]}>
