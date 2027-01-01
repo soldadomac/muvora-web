@@ -6955,13 +6955,46 @@ async function handleLogoPress() {
   }
 
   async function deleteBusinessRow(table, id, setter) {
+    if (!selectedBusiness?.id || !id) {
+      const message = 'Não foi possível identificar o registro ou o negócio.';
+      if (Platform.OS === 'web') globalThis.alert?.(message);
+      else Alert.alert('Erro', message);
+      return;
+    }
+
+    const performDelete = async () => {
+      try {
+        const { data, error } = await supabase
+          .from(table)
+          .delete()
+          .eq('id', id)
+          .eq('store_id', selectedBusiness.id)
+          .select('id');
+
+        if (error) throw error;
+        if (!data || data.length === 0) {
+          throw new Error('O banco não confirmou a exclusão. Atualize a página e tente novamente.');
+        }
+
+        setter(current => current.filter(item => String(item.id) !== String(id)));
+      } catch (error) {
+        const message = error?.message || 'Não foi possível remover este registro.';
+        if (Platform.OS === 'web') globalThis.alert?.('Erro ao excluir: ' + message);
+        else Alert.alert('Erro ao excluir', message);
+      }
+    };
+
+    // Alert.alert não abre de forma confiável na versão web.
+    if (Platform.OS === 'web') {
+      if (typeof globalThis.confirm === 'function' &&
+          !globalThis.confirm('Deseja realmente remover este registro?')) return;
+      await performDelete();
+      return;
+    }
+
     Alert.alert('Confirmar exclusão', 'Deseja realmente remover este registro?', [
       { text: 'Cancelar', style: 'cancel' },
-      { text: 'Remover', style: 'destructive', onPress: async () => {
-        const { error } = await supabase.from(table).delete().eq('id', id).eq('store_id', selectedBusiness.id);
-        if (error) Alert.alert('Erro', error.message);
-        else setter(current => current.filter(item => item.id !== id));
-      }}
+      { text: 'Remover', style: 'destructive', onPress: performDelete }
     ]);
   }
 
