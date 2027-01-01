@@ -11,6 +11,7 @@ import * as Location from 'expo-location';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { supabase } from './Supabase.js';
 import BusinessBooking from './BusinessBooking';
+import AuthCaptcha from './AuthCaptcha';
 
 const PASSWORD_RECOVERY_STORAGE_KEY = 'muvora_password_recovery_state_v1';
 const MARKETPLACE_PAGE_SIZE = 20;
@@ -478,6 +479,8 @@ const [profilePhotoUploading, setProfilePhotoUploading] = useState(false);
 const [authNewPassword, setAuthNewPassword] = useState('');
 const [authConfirmPassword, setAuthConfirmPassword] = useState('');
 const [authFeedback, setAuthFeedback] = useState(null);
+const [captchaToken, setCaptchaToken] = useState(null);
+const [captchaKey, setCaptchaKey] = useState(0);
 // Evita que o retorno do OAuth do Google seja interpretado como recuperação de senha.
 const googleOAuthPending = useRef(false);
 const passwordRecoveryPending = useRef(false);
@@ -845,12 +848,18 @@ async function handleLogin() {
     return;
   }
 
+  if (!captchaToken) {
+    Alert.alert('Verificação necessária', 'Conclua a verificação de segurança antes de entrar.');
+    return;
+  }
+
   try {
     setAuthLoading(true);
 
     const { data, error } = await supabase.auth.signInWithPassword({
       email: authEmail.trim().toLowerCase(),
-      password: authPassword
+      password: authPassword,
+      options: { captchaToken }
     });
 
     if (error) throw error;
@@ -865,6 +874,8 @@ async function handleLogin() {
     Alert.alert('Não foi possível entrar', error.message);
   } finally {
     setAuthLoading(false);
+    setCaptchaToken(null);
+    setCaptchaKey(key => key + 1);
   }
 }
 
@@ -904,6 +915,10 @@ async function handleRegister() {
     Alert.alert('Senha inválida', 'Use pelo menos 6 caracteres.');
     return;
   }
+  if (!captchaToken) {
+    Alert.alert('Verificação necessária', 'Conclua a verificação de segurança antes de criar sua conta.');
+    return;
+  }
 
   try {
     setAuthLoading(true);
@@ -914,7 +929,8 @@ async function handleRegister() {
       options: {
         data: {
           full_name: authName.trim()
-        }
+        },
+        captchaToken
       }
     });
 
@@ -935,6 +951,8 @@ async function handleRegister() {
     Alert.alert('Erro no cadastro', error.message);
   } finally {
     setAuthLoading(false);
+    setCaptchaToken(null);
+    setCaptchaKey(key => key + 1);
   }
 }
 
@@ -942,6 +960,11 @@ async function handleRegister() {
 async function handlePasswordRecovery() {
   if (!authEmail.trim()) {
     setAuthFeedback({ type: 'error', title: 'E-mail necessário', message: 'Informe seu e-mail para receber o link de recuperação.' });
+    return;
+  }
+
+  if (!captchaToken) {
+    setAuthFeedback({ type: 'error', title: 'Verificação necessária', message: 'Conclua a verificação de segurança antes de solicitar a recuperação.' });
     return;
   }
 
@@ -954,7 +977,8 @@ async function handlePasswordRecovery() {
       {
         redirectTo: Platform.OS === 'web' && typeof window !== 'undefined'
           ? window.location.origin + '/?type=recovery'
-          : 'muvora://google-auth'
+          : 'muvora://google-auth',
+        captchaToken
       }
     );
 
@@ -973,6 +997,8 @@ async function handlePasswordRecovery() {
     });
   } finally {
     setAuthLoading(false);
+    setCaptchaToken(null);
+    setCaptchaKey(key => key + 1);
   }
 }
 
@@ -7417,6 +7443,12 @@ console.log('CARREGAMENTO:', authLoading);
             style={{ backgroundColor: C.card, color: C.white, padding: 16, borderRadius: 12, marginBottom: 18 }}
           />
 
+          <AuthCaptcha
+            key={captchaKey}
+            siteKey="a0eea978-17ba-4f80-bb94-8a681a9a65cc"
+            onToken={setCaptchaToken}
+          />
+
           <Pressable
             onPress={handleGoogleLogin}
             disabled={authLoading}
@@ -7427,7 +7459,8 @@ console.log('CARREGAMENTO:', authLoading);
 
           <Pressable
             onPress={authMode === 'register' ? handleRegister : handleLogin}
-            style={{ backgroundColor: C.green, padding: 17, borderRadius: 12, alignItems: 'center' }}
+            disabled={authLoading || !captchaToken}
+            style={{ backgroundColor: C.green, padding: 17, borderRadius: 12, alignItems: 'center', opacity: authLoading || !captchaToken ? 0.55 : 1 }}
           >
             <Text style={{ color: '#101820', fontWeight: 'bold', fontSize: 16 }}>
               {authMode === 'register' ? 'CRIAR CONTA' : 'ENTRAR'}
@@ -7445,7 +7478,7 @@ console.log('CARREGAMENTO:', authLoading);
 
           {authMode === 'login' && (
             <>
-              <Pressable onPress={handlePasswordRecovery} disabled={authLoading} style={{ padding: 16, alignItems: 'center', opacity: authLoading ? 0.6 : 1 }}>
+              <Pressable onPress={handlePasswordRecovery} disabled={authLoading || !captchaToken} style={{ padding: 16, alignItems: 'center', opacity: authLoading || !captchaToken ? 0.6 : 1 }}>
                 <Text style={{ color: C.green }}>{authLoading ? 'Enviando...' : 'Esqueci minha senha'}</Text>
               </Pressable>
               {authFeedback && (
@@ -7467,7 +7500,7 @@ console.log('CARREGAMENTO:', authLoading);
           )}
 
           <Pressable
-            onPress={() => setAuthMode(authMode === 'login' ? 'register' : 'login')}
+            onPress={() => { setAuthMode(authMode === 'login' ? 'register' : 'login'); setCaptchaToken(null); setCaptchaKey(key => key + 1); }}
             style={{ padding: 14, alignItems: 'center' }}
           >
             <Text style={{ color: C.white }}>
