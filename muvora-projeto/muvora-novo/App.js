@@ -6259,7 +6259,7 @@ async function handleLogoPress() {
             <Text style={styles.sectionTitle}>{adminSectionLabel(adminSection)}</Text>
             {['stores', 'campaigns', 'subscriptions', 'transactions', 'paymentIntents', 'reports', 'support', 'wallet', 'walletTransactions', 'webhooks'].includes(adminSection) && (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 10 }}>
-                {['all', 'pending', 'active', 'reviewing', 'resolved', 'rejected', 'suspended', 'paid', 'failed', 'cancelled'].map(status => (
+                {['all', 'pending', 'open', 'in_progress', 'waiting_user', 'active', 'reviewing', 'resolved', 'closed', 'rejected', 'suspended', 'paid', 'failed', 'cancelled'].map(status => (
                   <Pressable key={status} onPress={() => loadAdminSection(adminSection, { offset: 0, filter: status })} disabled={adminSectionLoading} style={{ paddingVertical: 7, paddingHorizontal: 10, borderRadius: 16, borderWidth: 1, borderColor: adminStatusFilter === status ? C.green : C.border, backgroundColor: adminStatusFilter === status ? C.darkGreen : C.card }}>
                     <Text style={{ color: C.white, fontSize: 11, fontWeight: '700' }}>{status === 'all' ? 'Todos' : adminStatusLabel(status)}</Text>
                   </Pressable>
@@ -6348,7 +6348,7 @@ async function handleLogoPress() {
                             <Text style={{ color: C.white, fontSize: 12, lineHeight: 19, marginTop: 7 }}>{message.message || 'Mensagem sem conteúdo.'}</Text>
                           </View>
                         ))}
-                        <Text style={styles.noticeText}>Atualize a conversa e responda diretamente ao cliente.
+                        <>Atualize a conversa e responda diretamente ao cliente.
                          <Pressable onPress={() => refreshAdminSupportMessages(record.ticket_id)} disabled={adminSupportMessagesLoading} style={{ alignSelf: 'flex-start', marginTop: 8, paddingVertical: 8, paddingHorizontal: 11, borderRadius: 8, borderWidth: 1, borderColor: C.border }}>
                            <Text style={{ color: C.white, fontWeight: '700', fontSize: 11 }}>{adminSupportMessagesLoading ? 'Atualizando...' : 'Atualizar conversa'}</Text>
                          </Pressable>
@@ -6361,7 +6361,7 @@ async function handleLogoPress() {
                              <Text style={{ color: '#101820', fontWeight: '900', fontSize: 12 }}>{adminSupportReplySending ? 'Enviando...' : 'Enviar resposta'}</Text>
                            </Pressable>
                          </View>
-                         {['resolved', 'closed'].includes(String(record.ticket_status || '').toLowerCase()) ? <Text style={styles.noticeText}>Este chamado está encerrado. Altere o status para reabrir antes de responder.</Text> : null}</Text>
+                         {['resolved', 'closed'].includes(String(record.ticket_status || '').toLowerCase()) ? <Text style={styles.noticeText}>Este chamado está encerrado. Altere o status para reabrir antes de responder.</Text> : null}</>
                       </View>
                     )}
                   </View>
