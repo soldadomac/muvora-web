@@ -1209,6 +1209,16 @@ async function handleLogout() {
   const [adminRecords, setAdminRecords] = useState([]);
   const [adminSectionLoading, setAdminSectionLoading] = useState(false);
   const [adminSectionError, setAdminSectionError] = useState('');
+  useEffect(() => {
+    if (authUser?.id) return;
+    setAdminAuthorized(false);
+    setAdminMetrics({});
+    setAdminFinancial([]);
+    setAdminOperations({});
+    setAdminRecords([]);
+    setAdminSection('');
+    if (page === 'admin') setPage('home');
+  }, [authUser?.id, page]);
 
   // Se a pessoa abandonar a tela de redefinição sem salvar a senha,
   // cancelar automaticamente a sessão temporária de recuperação.
