@@ -1211,6 +1211,9 @@ async function handleLogout() {
   const [adminSectionError, setAdminSectionError] = useState('');
   const [adminActionLoadingId, setAdminActionLoadingId] = useState(null);
   const [adminPendingAction, setAdminPendingAction] = useState(null);
+  const [adminStatusFilter, setAdminStatusFilter] = useState('all');
+  const [adminOffset, setAdminOffset] = useState(0);
+  const [adminHasMore, setAdminHasMore] = useState(false);
   useEffect(() => {
     if (authUser?.id) return;
     setAdminAuthorized(false);
@@ -4583,6 +4586,15 @@ async function handleLogoPress() {
                 />
               </React.Fragment>
             ))}
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, marginBottom: 8 }}>
+              <Pressable onPress={() => loadAdminSection(adminSection, { offset: Math.max(0, adminOffset - 30) })} disabled={adminOffset === 0 || adminSectionLoading} style={{ padding: 11, borderRadius: 9, backgroundColor: adminOffset === 0 ? '#26343D' : C.darkGreen, opacity: adminOffset === 0 ? 0.5 : 1 }}>
+                <Text style={{ color: C.white, fontWeight: '700' }}>← Anterior</Text>
+              </Pressable>
+              <Text style={styles.orderInfo}>Página {Math.floor(adminOffset / 30) + 1}</Text>
+              <Pressable onPress={() => loadAdminSection(adminSection, { offset: adminOffset + 30 })} disabled={!adminHasMore || adminSectionLoading} style={{ padding: 11, borderRadius: 9, backgroundColor: !adminHasMore ? '#26343D' : C.darkGreen, opacity: !adminHasMore ? 0.5 : 1 }}>
+                <Text style={{ color: C.white, fontWeight: '700' }}>Próxima →</Text>
+              </Pressable>
+            </View>
           </>
         )}
 
@@ -5892,36 +5904,44 @@ async function handleLogoPress() {
     }
   }
 
-  async function loadAdminSection(section) {
+  async function loadAdminSection(section, options = {}) {
+    const offset = Number.isFinite(options.offset) ? options.offset : 0;
+    const filter = options.filter !== undefined ? options.filter : (section === adminSection ? adminStatusFilter : 'all');
+    const status = filter === 'all' ? null : filter;
     const requests = {
-      users: ['muvora_admin_list_profiles', { p_limit: 30, p_offset: 0 }],
-      stores: ['muvora_admin_list_stores', { p_limit: 30, p_offset: 0, p_status: null }],
-      campaigns: ['muvora_admin_list_ad_campaigns', { p_limit: 30, p_offset: 0, p_status: null }],
-      subscriptions: ['muvora_admin_list_subscriptions', { p_limit: 30, p_offset: 0, p_status: null }],
-      transactions: ['muvora_admin_list_payment_transactions', { p_limit: 30, p_offset: 0, p_status: null }],
-      paymentIntents: ['muvora_admin_list_payment_intents', { p_limit: 30, p_offset: 0, p_status: null }],
-      reports: ['muvora_admin_list_reports', { p_limit: 30, p_offset: 0, p_status: null }],
-      support: ['muvora_admin_list_support_tickets', { p_limit: 30, p_offset: 0, p_status: null }],
-      wallet: ['muvora_admin_list_wallet_accounts', { p_limit: 30, p_offset: 0, p_status: null }],
-      walletTransactions: ['muvora_admin_list_wallet_transactions', { p_limit: 30, p_offset: 0, p_status: null }],
-      events: ['muvora_admin_list_app_events', { p_limit: 30, p_offset: 0, p_user_id: null, p_module: null, p_event_name: null }],
-      audit: ['muvora_admin_list_audit_logs', { p_limit: 30, p_offset: 0, p_action: null }],
-      notifications: ['muvora_admin_list_notifications', { p_limit: 30, p_offset: 0, p_user_id: null, p_is_read: null }],
-      webhooks: ['muvora_admin_list_webhook_events', { p_limit: 30, p_offset: 0, p_status: null }]
+      users: ['muvora_admin_list_profiles', { p_limit: 30, p_offset: offset }],
+      stores: ['muvora_admin_list_stores', { p_limit: 30, p_offset: offset, p_status: status }],
+      campaigns: ['muvora_admin_list_ad_campaigns', { p_limit: 30, p_offset: offset, p_status: status }],
+      subscriptions: ['muvora_admin_list_subscriptions', { p_limit: 30, p_offset: offset, p_status: status }],
+      transactions: ['muvora_admin_list_payment_transactions', { p_limit: 30, p_offset: offset, p_status: status }],
+      paymentIntents: ['muvora_admin_list_payment_intents', { p_limit: 30, p_offset: offset, p_status: status }],
+      reports: ['muvora_admin_list_reports', { p_limit: 30, p_offset: offset, p_status: status }],
+      support: ['muvora_admin_list_support_tickets', { p_limit: 30, p_offset: offset, p_status: status }],
+      wallet: ['muvora_admin_list_wallet_accounts', { p_limit: 30, p_offset: offset, p_status: status }],
+      walletTransactions: ['muvora_admin_list_wallet_transactions', { p_limit: 30, p_offset: offset, p_status: status }],
+      events: ['muvora_admin_list_app_events', { p_limit: 30, p_offset: offset, p_user_id: null, p_module: null, p_event_name: null }],
+      audit: ['muvora_admin_list_audit_logs', { p_limit: 30, p_offset: offset, p_action: null }],
+      notifications: ['muvora_admin_list_notifications', { p_limit: 30, p_offset: offset, p_user_id: null, p_is_read: null }],
+      webhooks: ['muvora_admin_list_webhook_events', { p_limit: 30, p_offset: offset, p_status: status }]
     };
     const request = requests[section];
     if (!request) return;
     setAdminSection(section);
+    setAdminStatusFilter(filter);
+    setAdminOffset(offset);
     setAdminSectionLoading(true);
     setAdminSectionError('');
     setAdminRecords([]);
     try {
       const { data, error } = await supabase.rpc(request[0], request[1]);
       if (error) throw error;
-      setAdminRecords(Array.isArray(data) ? data : []);
+      const rows = Array.isArray(data) ? data : [];
+      setAdminRecords(rows);
+      setAdminHasMore(rows.length === 30);
     } catch (error) {
       console.log('Erro ao consultar módulo administrativo:', section, error?.message);
       setAdminSectionError(error?.message || 'Não foi possível consultar este módulo.');
+      setAdminHasMore(false);
     } finally {
       setAdminSectionLoading(false);
     }
@@ -6140,6 +6160,16 @@ async function handleLogoPress() {
         {!!adminSection && (
           <>
             <Text style={styles.sectionTitle}>{adminSectionLabel(adminSection)}</Text>
+            {['stores', 'campaigns', 'subscriptions', 'transactions', 'paymentIntents', 'reports', 'support', 'wallet', 'walletTransactions', 'webhooks'].includes(adminSection) && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 10 }}>
+                {['all', 'pending', 'active', 'reviewing', 'resolved', 'rejected', 'suspended', 'paid', 'failed', 'cancelled'].map(status => (
+                  <Pressable key={status} onPress={() => loadAdminSection(adminSection, { offset: 0, filter: status })} disabled={adminSectionLoading} style={{ paddingVertical: 7, paddingHorizontal: 10, borderRadius: 16, borderWidth: 1, borderColor: adminStatusFilter === status ? C.green : C.border, backgroundColor: adminStatusFilter === status ? C.darkGreen : C.card }}>
+                    <Text style={{ color: C.white, fontSize: 11, fontWeight: '700' }}>{status === 'all' ? 'Todos' : adminStatusLabel(status)}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+            <Text style={styles.noticeText}>Exibindo até 30 registros por página. Use a navegação para consultar os próximos.</Text>
             {adminSectionLoading ? <Text style={styles.noticeText}>Carregando registros...</Text> : null}
             {!!adminSectionError ? <Text style={styles.noticeText}>{adminSectionError}</Text> : null}
             {!adminSectionLoading && !adminSectionError && adminRecords.length === 0 ? <Text style={styles.noticeText}>Nenhum registro encontrado nesta consulta.</Text> : null}
