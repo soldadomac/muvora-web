@@ -1212,6 +1212,8 @@ async function handleLogout() {
   const [adminSupportMessages, setAdminSupportMessages] = useState([]);
   const [adminSupportMessagesLoading, setAdminSupportMessagesLoading] = useState(false);
   const [adminSupportMessagesError, setAdminSupportMessagesError] = useState('');
+  const [adminSupportReplyDraft, setAdminSupportReplyDraft] = useState('');
+  const [adminSupportReplySending, setAdminSupportReplySending] = useState(false);
   const [adminSectionLoading, setAdminSectionLoading] = useState(false);
   const [adminSectionError, setAdminSectionError] = useState('');
   const [adminActionLoadingId, setAdminActionLoadingId] = useState(null);
@@ -1230,6 +1232,7 @@ async function handleLogout() {
     setAdminSupportSearch('');
     setAdminSupportMessages([]);
     setAdminSupportMessagesError('');
+    setAdminSupportReplyDraft('');
     setAdminSection('');
     if (page === 'admin') setPage('home');
   }, [authUser?.id, page]);
@@ -5941,6 +5944,57 @@ async function handleLogoPress() {
     }
   }
 
+
+  async function refreshAdminSupportMessages(ticketId) {
+    if (!ticketId) return;
+    setAdminSupportMessagesLoading(true);
+    setAdminSupportMessagesError('');
+    try {
+      const { data, error } = await supabase.rpc('muvora_admin_list_support_messages', { p_limit: 100, p_offset: 0, p_ticket_id: ticketId });
+      if (error) throw error;
+      setAdminSupportMessages(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setAdminSupportMessagesError(error?.message || 'Não foi possível atualizar as mensagens.');
+    } finally { setAdminSupportMessagesLoading(false); }
+  }
+
+  async function sendAdminSupportReply(ticketId) {
+    const message = String(adminSupportReplyDraft || '').trim();
+    if (!ticketId || !message || adminSupportReplySending) return;
+    setAdminSupportReplySending(true);
+    setAdminSupportMessagesError('');
+    try {
+      const { error } = await supabase.rpc('muvora_admin_reply_support_ticket', { p_ticket_id: ticketId, p_message: message });
+      if (error) throw error;
+      setAdminSupportReplyDraft('');
+      await refreshAdminSupportMessages(ticketId);
+      await loadAdminSection('support', { offset: adminOffset, filter: adminStatusFilter });
+    } catch (error) {
+      setAdminSupportMessagesError(error?.message || 'Não foi possível enviar a resposta.');
+    } finally { setAdminSupportReplySending(false); }
+  }
+
+  async function executeAdminSupportStatusChange(action) {
+    if (!action?.id || !action?.status) return;
+    setAdminActionLoadingId(action.id);
+    setAdminSectionError('');
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!sessionData?.session?.user?.id) throw new Error('Sua sessão expirou. Entre novamente.');
+      const { data: isAdmin, error: adminError } = await supabase.rpc('muvora_is_admin');
+      if (adminError) throw adminError;
+      if (!isAdmin) throw new Error('Acesso administrativo negado.');
+      const { error } = await supabase.rpc('muvora_admin_update_support_ticket_status', { p_ticket_id: action.id, p_new_status: action.status });
+      if (error) throw error;
+      setAdminPendingAction(null);
+      await loadAdminSection('support', { offset: adminOffset, filter: adminStatusFilter });
+      if (adminSelectedTicketId === action.id) await refreshAdminSupportMessages(action.id);
+    } catch (error) {
+      setAdminSectionError(error?.message || 'Não foi possível atualizar o chamado.');
+    } finally { setAdminActionLoadingId(null); }
+  }
+
   async function loadAdminSection(section, options = {}) {
     const offset = Number.isFinite(options.offset) ? options.offset : 0;
     const filter = options.filter !== undefined ? options.filter : (section === adminSection ? adminStatusFilter : 'all');
@@ -5973,6 +6027,7 @@ async function handleLogoPress() {
       setAdminSelectedTicketId(null);
       setAdminSupportMessages([]);
       setAdminSupportMessagesError('');
+      setAdminSupportReplyDraft('');
     }
     try {
       const { data, error } = await supabase.rpc(request[0], request[1]);
@@ -6293,16 +6348,38 @@ async function handleLogoPress() {
                             <Text style={{ color: C.white, fontSize: 12, lineHeight: 19, marginTop: 7 }}>{message.message || 'Mensagem sem conteúdo.'}</Text>
                           </View>
                         ))}
-                        <Text style={styles.noticeText}>Consulta somente leitura. O painel ainda não possui uma função segura de resposta vinculada a este chamado.</Text>
+                        <Text style={styles.noticeText}>Atualize a conversa e responda diretamente ao cliente.
+                         <Pressable onPress={() => refreshAdminSupportMessages(record.ticket_id)} disabled={adminSupportMessagesLoading} style={{ alignSelf: 'flex-start', marginTop: 8, paddingVertical: 8, paddingHorizontal: 11, borderRadius: 8, borderWidth: 1, borderColor: C.border }}>
+                           <Text style={{ color: C.white, fontWeight: '700', fontSize: 11 }}>{adminSupportMessagesLoading ? 'Atualizando...' : 'Atualizar conversa'}</Text>
+                         </Pressable>
+                         <TextInput value={adminSupportReplyDraft} onChangeText={setAdminSupportReplyDraft} placeholder="Escreva uma resposta para o cliente..." placeholderTextColor={C.muted} multiline maxLength={5000}
+                           editable={!adminSupportReplySending && !['resolved', 'closed'].includes(String(record.ticket_status || '').toLowerCase())}
+                           style={{ minHeight: 88, marginTop: 12, padding: 11, borderRadius: 9, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, color: C.white, textAlignVertical: 'top', fontSize: 13 }} />
+                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 7 }}>
+                           <Text style={styles.noticeText}>{adminSupportReplyDraft.length}/5000 caracteres</Text>
+                           <Pressable onPress={() => sendAdminSupportReply(record.ticket_id)} disabled={adminSupportReplySending || !adminSupportReplyDraft.trim() || ['resolved', 'closed'].includes(String(record.ticket_status || '').toLowerCase())} style={{ paddingVertical: 10, paddingHorizontal: 14, borderRadius: 9, backgroundColor: C.green, opacity: adminSupportReplySending || !adminSupportReplyDraft.trim() || ['resolved', 'closed'].includes(String(record.ticket_status || '').toLowerCase()) ? 0.5 : 1 }}>
+                             <Text style={{ color: '#101820', fontWeight: '900', fontSize: 12 }}>{adminSupportReplySending ? 'Enviando...' : 'Enviar resposta'}</Text>
+                           </Pressable>
+                         </View>
+                         {['resolved', 'closed'].includes(String(record.ticket_status || '').toLowerCase()) ? <Text style={styles.noticeText}>Este chamado está encerrado. Altere o status para reabrir antes de responder.</Text> : null}</Text>
                       </View>
                     )}
                   </View>
                 )}
-                {adminPendingAction?.id === (record.report_id || record.store_id || record.campaign_id || record.subscription_id) && (
+                {adminSection === 'support' && !!record.ticket_id && (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 11 }}>
+                    {['open', 'in_progress', 'waiting_user', 'resolved', 'closed'].filter(status => status !== String(record.ticket_status || '').toLowerCase()).map(status => (
+                      <Pressable key={status} onPress={() => setAdminPendingAction({ id: record.ticket_id, status, kind: 'support' })} disabled={!!adminActionLoadingId} style={{ paddingVertical: 8, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: C.green, backgroundColor: C.darkGreen }}>
+                        <Text style={{ color: C.white, fontSize: 11, fontWeight: '800' }}>{adminStatusLabel(status)}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+                {adminPendingAction?.id === (record.report_id || record.store_id || record.campaign_id || record.subscription_id || record.ticket_id) && (
                   <View style={{ marginTop: 12, padding: 12, backgroundColor: '#243640', borderColor: C.gold, borderWidth: 1, borderRadius: 10 }}>
                     <Text style={{ color: C.white, fontWeight: '700', marginBottom: 6 }}>Confirmar alteração para: {adminStatusLabel(adminPendingAction.status)}</Text>
                     <Text style={styles.orderInfo}>
-                      {adminPendingAction.requiresPaidConfirmation
+                      {adminPendingAction.kind === 'support' ? 'A alteração será registrada na auditoria administrativa.' : adminPendingAction.requiresPaidConfirmation
                         ? 'A ativação só será aceita se o pagamento estiver confirmado.'
                         : 'Esta ação será registrada na auditoria administrativa.'}
                     </Text>
@@ -6310,7 +6387,7 @@ async function handleLogoPress() {
                       <Pressable onPress={() => setAdminPendingAction(null)} disabled={!!adminActionLoadingId} style={{ padding: 10, borderRadius: 8, backgroundColor: C.card }}>
                         <Text style={{ color: C.white, fontWeight: '700' }}>Voltar</Text>
                       </Pressable>
-                      <Pressable onPress={() => executeAdminStatusChange(adminPendingAction)} disabled={!!adminActionLoadingId} style={{ padding: 10, borderRadius: 8, backgroundColor: C.green }}>
+                      <Pressable onPress={() => adminPendingAction.kind === 'support' ? executeAdminSupportStatusChange(adminPendingAction) : executeAdminStatusChange(adminPendingAction)} disabled={!!adminActionLoadingId} style={{ padding: 10, borderRadius: 8, backgroundColor: C.green }}>
                         <Text style={{ color: '#101820', fontWeight: '800' }}>{adminActionLoadingId === adminPendingAction.id ? 'Salvando...' : 'Confirmar alteração'}</Text>
                       </Pressable>
                     </View>
