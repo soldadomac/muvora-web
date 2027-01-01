@@ -4156,12 +4156,13 @@ async function handleLogoPress() {
                   decelerationRate="fast"
                 >
                   {images.map((img, index) => (
-                    <Image
-                      key={index}
-                      source={{ uri: typeof img === 'string' ? img : img.uri }}
-                      style={styles.productDetailImage}
-                      resizeMode="contain"
-                    />
+                    <View key={index} style={styles.productDetailImageWrap}>
+                      <Image
+                        source={{ uri: typeof img === 'string' ? img : img.uri }}
+                        style={styles.productDetailImage}
+                        resizeMode="contain"
+                      />
+                    </View>
                   ))}
                 </ScrollView>
               )}
@@ -7792,9 +7793,13 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
     flexGrow: 1, paddingHorizontal: 2
   },
+  productDetailImageWrap: {
+    width: '100%', minWidth: '100%', height: 178,
+    alignItems: 'center', justifyContent: 'center'
+  },
   productDetailImage: {
-    width: 220, height: 165,
-    borderRadius: 12, marginRight: 10,
+    width: '100%', height: 165,
+    borderRadius: 12,
     backgroundColor: '#101820'
   },
   galleryHint: {
