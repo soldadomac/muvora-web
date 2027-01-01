@@ -4136,25 +4136,35 @@ async function handleLogoPress() {
         <View style={styles.detailBox}>
           {images.length > 0 ? (
             <View style={styles.productGallery}>
-              <ScrollView
-                horizontal
-                nestedScrollEnabled
-                directionalLockEnabled
-                scrollEnabled
-                showsHorizontalScrollIndicator
-                style={styles.productGalleryScroll}
-                contentContainerStyle={styles.productGalleryContent}
-                decelerationRate="fast"
-              >
-                {images.map((img, index) => (
+              {images.length === 1 ? (
+                <View style={styles.productSingleImageWrap}>
                   <Image
-                    key={index}
-                    source={{ uri: typeof img === 'string' ? img : img.uri }}
-                    style={styles.productDetailImage}
+                    source={{ uri: typeof images[0] === 'string' ? images[0] : images[0].uri }}
+                    style={styles.productSingleImage}
                     resizeMode="contain"
                   />
-                ))}
-              </ScrollView>
+                </View>
+              ) : (
+                <ScrollView
+                  horizontal
+                  nestedScrollEnabled
+                  directionalLockEnabled
+                  scrollEnabled
+                  showsHorizontalScrollIndicator
+                  style={styles.productGalleryScroll}
+                  contentContainerStyle={styles.productGalleryContent}
+                  decelerationRate="fast"
+                >
+                  {images.map((img, index) => (
+                    <Image
+                      key={index}
+                      source={{ uri: typeof img === 'string' ? img : img.uri }}
+                      style={styles.productDetailImage}
+                      resizeMode="contain"
+                    />
+                  ))}
+                </ScrollView>
+              )}
               {images.length > 1 ? (
                 <Text style={styles.galleryHint}>← Deslize para os lados para ver todas as fotos →</Text>
               ) : null}
@@ -7764,6 +7774,13 @@ const styles = StyleSheet.create({
   detailIcon: { fontSize: 75, marginBottom: 15 },
   productGallery: {
     width: '100%', alignSelf: 'stretch', marginBottom: 12
+  },
+  productSingleImageWrap: {
+    width: '100%', alignItems: 'center', justifyContent: 'center'
+  },
+  productSingleImage: {
+    width: '100%', height: 210, alignSelf: 'center',
+    borderRadius: 12, backgroundColor: '#101820'
   },
   productGalleryScroll: {
     width: '100%', height: 178, flexGrow: 0
