@@ -2759,23 +2759,13 @@ async function handleLogoPress() {
     }
 
     const listingId = String(product.id);
-    const startsAt = new Date();
-    const endsAt = new Date(startsAt.getTime() + plan.days * 24 * 60 * 60 * 1000);
+    // Pequena tolerância para diferenças de relógio entre o aparelho e o servidor.
+    const startsAt = new Date(Date.now() - 5 * 60 * 1000);
+    const endsAt = new Date(Date.now() + plan.days * 24 * 60 * 60 * 1000);
+    const amount = Number(String(plan.price).replace('R$', '').replace(/\\./g, '').replace(',', '.').trim());
 
-    // Ativa primeiro no estado local: o teste não depende do banco nem de pagamento.
-    setPremiumListingIds(old => Array.from(new Set([...old, listingId])));
-    setProducts(old => old.map(item => String(item.id) === listingId
-      ? { ...item, promotionPlan: plan.name, promotionEndsAt: endsAt.toISOString(), isPremium: true }
-      : item
-    ));
-    setPromotionListing(null);
-    setPage('myAds');
-
-    // Tenta persistir a promoção demonstrativa. Se a tabela ainda não estiver pronta,
-    // o destaque continua funcionando nesta sessão sem bloquear o usuário.
     try {
-      const amount = Number(String(plan.price).replace('R$', '').replace(/\\./g, '').replace(',', '.').trim());
-      const { error } = await supabase.from('marketplace_promotions').insert({
+      const { data, error } = await supabase.from('marketplace_promotions').insert({
         listing_id: product.id,
         owner_id: authUser.id,
         plan_name: plan.name,
@@ -2785,26 +2775,41 @@ async function handleLogoPress() {
         is_demo: true,
         starts_at: startsAt.toISOString(),
         ends_at: endsAt.toISOString()
-      });
+      }).select('id').single();
+
       if (error) throw error;
+      if (!data?.id) throw new Error('O banco não confirmou o registro do impulsionamento.');
+
+      // Só ativa no aparelho depois que o banco confirmar a gravação.
+      setPremiumListingIds(old => Array.from(new Set([...old, listingId])));
+      setProducts(old => old.map(item => String(item.id) === listingId
+        ? { ...item, promotionPlan: plan.name, promotionEndsAt: endsAt.toISOString(), isPremium: true }
+        : item
+      ));
+      setPromotionListing(null);
+      setPage('myAds');
+
+      setTimeout(() => {
+        if (Date.now() >= endsAt.getTime()) {
+          setPremiumListingIds(old => old.filter(id => String(id) !== listingId));
+          setProducts(old => old.map(item => String(item.id) === listingId
+            ? { ...item, isPremium: false }
+            : item
+          ));
+        }
+      }, Math.max(0, endsAt.getTime() - Date.now()));
+
+      const message = 'Impulsionamento de TESTE ativado! Seu anúncio ficará em destaque por ' +
+        plan.days + ' dias. Nenhuma cobrança foi realizada.';
+      if (Platform.OS === 'web') globalThis.alert?.(message);
+      else Alert.alert('Destaque ativado!', message);
     } catch (error) {
-      console.warn('[MUVORA] Promoção mantida apenas nesta sessão de teste:', error?.message);
+      console.error('[MUVORA] Falha ao salvar impulsionamento:', error);
+      const detail = error?.message || 'Não foi possível confirmar a gravação no banco.';
+      const message = 'Não foi possível ativar o destaque. Nenhuma alteração foi confirmada. Detalhe: ' + detail;
+      if (Platform.OS === 'web') globalThis.alert?.(message);
+      else Alert.alert('Erro ao impulsionar', message);
     }
-
-    setTimeout(() => {
-      if (Date.now() >= endsAt.getTime()) {
-        setPremiumListingIds(old => old.filter(id => String(id) !== listingId));
-        setProducts(old => old.map(item => String(item.id) === listingId
-          ? { ...item, isPremium: false }
-          : item
-        ));
-      }
-    }, plan.days * 24 * 60 * 60 * 1000);
-
-    const message = 'Impulsionamento de TESTE ativado! Seu anúncio ficará em destaque por ' +
-      plan.days + ' dias. Nenhuma cobrança foi realizada.';
-    if (Platform.OS === 'web') globalThis.alert?.(message);
-    else Alert.alert('Destaque ativado!', message);
   }
 
   async function registerDemoOrder() {
