@@ -1207,6 +1207,10 @@ async function handleLogout() {
   const [adminLastUpdated, setAdminLastUpdated] = useState(null);
   const [adminSection, setAdminSection] = useState('');
   const [adminRecords, setAdminRecords] = useState([]);
+  const [adminSelectedTicketId, setAdminSelectedTicketId] = useState(null);
+  const [adminSupportMessages, setAdminSupportMessages] = useState([]);
+  const [adminSupportMessagesLoading, setAdminSupportMessagesLoading] = useState(false);
+  const [adminSupportMessagesError, setAdminSupportMessagesError] = useState('');
   const [adminSectionLoading, setAdminSectionLoading] = useState(false);
   const [adminSectionError, setAdminSectionError] = useState('');
   const [adminActionLoadingId, setAdminActionLoadingId] = useState(null);
@@ -1221,6 +1225,9 @@ async function handleLogout() {
     setAdminFinancial([]);
     setAdminOperations({});
     setAdminRecords([]);
+    setAdminSelectedTicketId(null);
+    setAdminSupportMessages([]);
+    setAdminSupportMessagesError('');
     setAdminSection('');
     if (page === 'admin') setPage('home');
   }, [authUser?.id, page]);
@@ -5904,6 +5911,34 @@ async function handleLogoPress() {
     }
   }
 
+  async function loadAdminSupportMessages(ticketId) {
+    if (!ticketId) return;
+    if (adminSelectedTicketId === ticketId) {
+      setAdminSelectedTicketId(null);
+      setAdminSupportMessages([]);
+      setAdminSupportMessagesError('');
+      return;
+    }
+    setAdminSelectedTicketId(ticketId);
+    setAdminSupportMessages([]);
+    setAdminSupportMessagesError('');
+    setAdminSupportMessagesLoading(true);
+    try {
+      const { data, error } = await supabase.rpc('muvora_admin_list_support_messages', {
+        p_limit: 100,
+        p_offset: 0,
+        p_ticket_id: ticketId
+      });
+      if (error) throw error;
+      setAdminSupportMessages(Array.isArray(data) ? data : []);
+    } catch (error) {
+      console.log('Erro ao consultar conversa de suporte:', error?.message);
+      setAdminSupportMessagesError(error?.message || 'Não foi possível carregar a conversa.');
+    } finally {
+      setAdminSupportMessagesLoading(false);
+    }
+  }
+
   async function loadAdminSection(section, options = {}) {
     const offset = Number.isFinite(options.offset) ? options.offset : 0;
     const filter = options.filter !== undefined ? options.filter : (section === adminSection ? adminStatusFilter : 'all');
@@ -6178,6 +6213,42 @@ async function handleLogoPress() {
                 {Object.entries(record).slice(0, 9).map(([key, value]) => (
                   <Text style={styles.orderInfo} key={key}>{key.replace(/_/g, ' ')}: {adminDisplayValue(value)}</Text>
                 ))}
+                {adminSection === 'support' && !!record.ticket_id && (
+                  <View style={{ marginTop: 12 }}>
+                    <Pressable
+                      onPress={() => loadAdminSupportMessages(record.ticket_id)}
+                      disabled={adminSupportMessagesLoading}
+                      style={{ alignSelf: 'flex-start', backgroundColor: C.darkGreen, borderColor: C.green, borderWidth: 1, borderRadius: 9, paddingVertical: 10, paddingHorizontal: 13, opacity: adminSupportMessagesLoading ? 0.6 : 1 }}
+                    >
+                      <Text style={{ color: C.white, fontWeight: '800', fontSize: 12 }}>
+                        {adminSelectedTicketId === record.ticket_id ? 'Fechar conversa' : 'Ver conversa e mensagens'}
+                      </Text>
+                    </Pressable>
+                    {adminSelectedTicketId === record.ticket_id && (
+                      <View style={{ marginTop: 10, padding: 12, borderRadius: 12, backgroundColor: '#14232D', borderWidth: 1, borderColor: C.border }}>
+                        <Text style={{ color: C.green, fontWeight: '900', marginBottom: 10 }}>Histórico do chamado</Text>
+                        {adminSupportMessagesLoading ? <Text style={styles.noticeText}>Carregando mensagens...</Text> : null}
+                        {!!adminSupportMessagesError ? <Text style={styles.noticeText}>{adminSupportMessagesError}</Text> : null}
+                        {!adminSupportMessagesLoading && !adminSupportMessagesError && adminSupportMessages.length === 0 ? (
+                          <Text style={styles.noticeText}>Este chamado ainda não possui mensagens registradas.</Text>
+                        ) : null}
+                        {adminSupportMessages.map((message, messageIndex) => (
+                          <View key={message.message_id || messageIndex} style={{ padding: 11, marginBottom: 8, borderRadius: 10, backgroundColor: message.is_staff ? '#193B3A' : C.card, borderWidth: 1, borderColor: message.is_staff ? C.green : C.border }}>
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                              <Text style={{ color: message.is_staff ? C.green : C.white, fontSize: 11, fontWeight: '900' }}>
+                                {message.sender_name || (message.is_staff ? 'Equipe MUVORA' : 'Usuário')}
+                                {message.is_staff ? ' · Equipe' : ' · Cliente'}
+                              </Text>
+                              <Text style={styles.orderInfo}>{adminDisplayValue(message.created_at)}</Text>
+                            </View>
+                            <Text style={{ color: C.white, fontSize: 12, lineHeight: 19, marginTop: 7 }}>{message.message || 'Mensagem sem conteúdo.'}</Text>
+                          </View>
+                        ))}
+                        <Text style={styles.noticeText}>Consulta somente leitura. O painel ainda não possui uma função segura de resposta vinculada a este chamado.</Text>
+                      </View>
+                    )}
+                  </View>
+                )}
                 {adminPendingAction?.id === (record.report_id || record.store_id || record.campaign_id || record.subscription_id) && (
                   <View style={{ marginTop: 12, padding: 12, backgroundColor: '#243640', borderColor: C.gold, borderWidth: 1, borderRadius: 10 }}>
                     <Text style={{ color: C.white, fontWeight: '700', marginBottom: 6 }}>Confirmar alteração para: {adminStatusLabel(adminPendingAction.status)}</Text>
