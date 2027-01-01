@@ -3093,7 +3093,7 @@ async function handleLogoPress() {
           <Image
             source={{ uri: product.images[0].uri }}
             style={styles.productCardImage}
-            resizeMode="cover"
+            resizeMode="contain"
           />
         ) : (
           <View style={styles.productIconBox}>
@@ -4151,7 +4151,7 @@ async function handleLogoPress() {
                     key={index}
                     source={{ uri: typeof img === 'string' ? img : img.uri }}
                     style={styles.productDetailImage}
-                    resizeMode="cover"
+                    resizeMode="contain"
                   />
                 ))}
               </ScrollView>
@@ -4350,7 +4350,7 @@ async function handleLogoPress() {
           >
             {productImages.map((img, index) => (
               <View style={styles.productImagePreview} key={index}>
-                <Image source={{ uri: img.uri }} style={styles.productPreviewImage} />
+                <Image source={{ uri: img.uri }} style={styles.productPreviewImage} resizeMode="contain" />
                 <Pressable
                   style={styles.removePhoto}
                   onPress={() => removeProductImage(index)}
@@ -5537,7 +5537,7 @@ async function handleLogoPress() {
         {myMarketplaceListings.length === 0 ? <Text style={styles.empty}>Você ainda não publicou anúncios nesta conta.</Text> : myMarketplaceListings.map(product => (
           <View style={styles.myAdCard} key={String(product.id)}>
             <View style={styles.myAdTop}>
-              {product.images?.[0]?.uri ? <Image source={{ uri: product.images[0].uri }} style={styles.productCardImage} /> : <Text style={styles.adIconSmall}>{product.icon || '📦'}</Text>}
+              {product.images?.[0]?.uri ? <Image source={{ uri: product.images[0].uri }} style={styles.productCardImage} resizeMode="contain" /> : <Text style={styles.adIconSmall}>{product.icon || '📦'}</Text>}
               <View style={{ flex: 1 }}>
                 <Text style={styles.groupName}>{product.title}</Text>
                 <Text style={styles.groupDescription}>{product.category} · {product.subcategory || 'Anúncio'}</Text>
