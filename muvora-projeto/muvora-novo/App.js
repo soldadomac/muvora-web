@@ -4133,7 +4133,7 @@ async function handleLogoPress() {
           selectedProduct.category
         )}
 
-        <View style={styles.detailBox}>
+        <View style={styles.productDetailBox}>
           {images.length > 0 ? (
             <View style={styles.productGallery}>
               {images.length === 1 ? (
@@ -7773,34 +7773,39 @@ const styles = StyleSheet.create({
     backgroundColor: C.card, borderRadius: 18,
     padding: 22, alignItems: 'center', marginBottom: 15
   },
+  productDetailBox: {
+    alignSelf: 'stretch', width: 'auto',
+    backgroundColor: C.card, borderRadius: 18,
+    padding: 16, alignItems: 'center', marginBottom: 15,
+    overflow: 'hidden'
+  },
   detailIcon: { fontSize: 75, marginBottom: 15 },
   productGallery: {
-    width: '100%', alignSelf: 'center', marginBottom: 12,
-    alignItems: 'center', justifyContent: 'center'
+    width: 'auto', alignSelf: 'stretch', marginBottom: 12,
+    alignItems: 'stretch', justifyContent: 'center', minWidth: 0
   },
   productSingleImageWrap: {
-    width: '100%', alignSelf: 'center', minWidth: 0,
-    alignItems: 'center', justifyContent: 'center'
+    width: 'auto', alignSelf: 'stretch', minWidth: 0,
+    alignItems: 'stretch', justifyContent: 'center'
   },
   productSingleImage: {
-    width: '100%', height: 250, alignSelf: 'center', borderRadius: 12,
+    width: '100%', height: 250, borderRadius: 12,
     backgroundColor: '#101820'
   },
   productGalleryScroll: {
-    width: '100%', alignSelf: 'center', height: 198, flexGrow: 0
+    width: 'auto', alignSelf: 'stretch', height: 198, flexGrow: 0
   },
   productGalleryContent: {
-    width: '100%', alignItems: 'center', justifyContent: 'center',
+    alignItems: 'stretch', justifyContent: 'center',
     flexGrow: 1, paddingHorizontal: 0
   },
   productDetailImageWrap: {
     width: '100%', minWidth: '100%', height: 198, flexShrink: 0,
-    alignItems: 'center', justifyContent: 'center'
+    alignItems: 'stretch', justifyContent: 'center'
   },
   productDetailImage: {
-    width: '100%', height: 185, alignSelf: 'center',
-    borderRadius: 12,
-    backgroundColor: '#101820'
+    width: '100%', height: 185,
+    borderRadius: 12, backgroundColor: '#101820'
   },
   galleryHint: {
     color: C.muted, fontSize: 10,
