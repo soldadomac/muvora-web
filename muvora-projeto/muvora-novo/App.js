@@ -1209,6 +1209,7 @@ async function handleLogout() {
   const [adminRecords, setAdminRecords] = useState([]);
   const [adminSectionLoading, setAdminSectionLoading] = useState(false);
   const [adminSectionError, setAdminSectionError] = useState('');
+  const [adminActionLoadingId, setAdminActionLoadingId] = useState(null);
   useEffect(() => {
     if (authUser?.id) return;
     setAdminAuthorized(false);
@@ -5925,6 +5926,89 @@ async function handleLogoPress() {
     }
   }
 
+  function adminAvailableStatusActions(record) {
+    const config = {
+      reports: {
+        id: record.report_id, current: record.status, type: 'moderation_report',
+        statuses: ['reviewing', 'resolved', 'rejected', 'pending']
+      },
+      stores: {
+        id: record.store_id, current: record.status, type: 'store',
+        statuses: ['active', 'suspended', 'pending']
+      },
+      campaigns: {
+        id: record.campaign_id, current: record.campaign_status, type: 'ad_campaign',
+        statuses: ['under_review', 'active', 'paused', 'completed', 'rejected', 'cancelled', 'pending']
+      },
+      subscriptions: {
+        id: record.subscription_id, current: record.subscription_status, type: 'store_subscription',
+        statuses: ['active', 'past_due', 'cancelled', 'expired', 'pending']
+      }
+    }[adminSection];
+    if (!config?.id) return [];
+    return config.statuses.filter(status => status !== config.current).map(status => ({
+      id: config.id, type: config.type, status
+    }));
+  }
+
+  function adminStatusLabel(status) {
+    const labels = {
+      pending: 'Pendente', reviewing: 'Em análise', under_review: 'Em revisão',
+      active: 'Ativo', paused: 'Pausado', suspended: 'Suspenso',
+      resolved: 'Resolvido', rejected: 'Rejeitado', completed: 'Concluído',
+      cancelled: 'Cancelado', past_due: 'Pagamento atrasado', expired: 'Expirado'
+    };
+    return labels[status] || status;
+  }
+
+  function confirmAdminStatusChange(action) {
+    if (!adminAuthorized || !action?.id || adminActionLoadingId) return;
+    const isPaidRequired = action.status === 'active' &&
+      ((action.type === 'ad_campaign' && adminRecords.find(r => r.campaign_id === action.id)?.payment_status !== 'paid') ||
+       (action.type === 'store_subscription' && adminRecords.find(r => r.subscription_id === action.id)?.payment_status !== 'paid'));
+    Alert.alert(
+      'Confirmar alteração',
+      isPaidRequired
+        ? 'O banco só permitirá ativar este item se o pagamento estiver confirmado. Deseja tentar?'
+        : 'Confirma alterar o status deste registro?',
+      [
+        { text: 'Voltar', style: 'cancel' },
+        { text: 'Confirmar', onPress: () => executeAdminStatusChange(action) }
+      ]
+    );
+  }
+
+  async function executeAdminStatusChange(action) {
+    if (!adminAuthorized || !action?.id || adminActionLoadingId) return;
+    setAdminActionLoadingId(action.id);
+    try {
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError || !authData?.user?.id) throw new Error('Sua sessão expirou. Entre novamente.');
+      const { data: isAdmin, error: adminCheckError } = await supabase.rpc('muvora_is_admin');
+      if (adminCheckError) throw adminCheckError;
+      if (isAdmin !== true) {
+        setAdminAuthorized(false);
+        setPage('home');
+        throw new Error('Acesso administrativo não autorizado.');
+      }
+      const { error } = await supabase.rpc('muvora_admin_update_status', {
+        p_target_type: action.type,
+        p_target_id: action.id,
+        p_new_status: action.status,
+        p_resolution: action.type === 'moderation_report' && ['resolved', 'rejected'].includes(action.status)
+          ? 'Analisada pela administração MUVORA.' : null
+      });
+      if (error) throw error;
+      Alert.alert('Atualização concluída', 'O status foi atualizado e a operação foi registrada na auditoria.');
+      await loadAdminSection(adminSection);
+      await loadAdminDashboard();
+    } catch (error) {
+      Alert.alert('Não foi possível atualizar', error?.message || 'Tente novamente.');
+    } finally {
+      setAdminActionLoadingId(null);
+    }
+  }
+
   function adminSectionLabel(section) {
     const labels = {
       users: 'Usuários', stores: 'Lojas e empresas', campaigns: 'Campanhas MUVORA ADS',
@@ -6068,6 +6152,26 @@ async function handleLogoPress() {
                 {Object.entries(record).slice(0, 9).map(([key, value]) => (
                   <Text style={styles.orderInfo} key={key}>{key.replace(/_/g, ' ')}: {adminDisplayValue(value)}</Text>
                 ))}
+                {adminAvailableStatusActions(record).length > 0 && (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 10, gap: 8 }}>
+                    {adminAvailableStatusActions(record).map(action => (
+                      <Pressable
+                        key={action.status}
+                        onPress={() => confirmAdminStatusChange(action)}
+                        disabled={!!adminActionLoadingId}
+                        style={{ backgroundColor: C.darkGreen, borderColor: C.green, borderWidth: 1, borderRadius: 9, paddingVertical: 9, paddingHorizontal: 12, opacity: adminActionLoadingId === action.id ? 0.55 : 1 }}
+                      >
+                        <Text style={{ color: C.white, fontWeight: '700', fontSize: 12 }}>
+                          {adminActionLoadingId === action.id ? 'Salvando...' : adminStatusLabel(action.status)}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+                {['campaigns', 'subscriptions'].includes(adminSection) &&
+                  (record.payment_status !== 'paid') ? (
+                    <Text style={[styles.noticeText, { marginTop: 8 }]}>Ativação bloqueada até a confirmação do pagamento.</Text>
+                  ) : null}
               </View>
             ))}
           </>
