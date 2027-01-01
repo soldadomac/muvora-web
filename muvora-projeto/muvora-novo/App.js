@@ -6073,7 +6073,8 @@ async function handleLogoPress() {
     const labels = {
       pending: 'Pendente', reviewing: 'Em análise', under_review: 'Em revisão',
       active: 'Ativo', paused: 'Pausado', suspended: 'Suspenso',
-      resolved: 'Resolvido', rejected: 'Rejeitado', completed: 'Concluído',
+      open: 'Aberto', in_progress: 'Em atendimento', waiting_user: 'Aguardando cliente',
+      resolved: 'Resolvido', closed: 'Encerrado', rejected: 'Rejeitado', completed: 'Concluído',
       cancelled: 'Cancelado', past_due: 'Pagamento atrasado', expired: 'Expirado'
     };
     return labels[status] || status;
