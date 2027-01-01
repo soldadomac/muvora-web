@@ -7769,7 +7769,8 @@ const styles = StyleSheet.create({
     width: '100%', height: 178, flexGrow: 0
   },
   productGalleryContent: {
-    alignItems: 'center', paddingHorizontal: 2
+    alignItems: 'center', justifyContent: 'center',
+    flexGrow: 1, paddingHorizontal: 2
   },
   productDetailImage: {
     width: 220, height: 165,
