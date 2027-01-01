@@ -17,10 +17,9 @@ export default function AuthCaptcha({ siteKey, onToken }) {
     }
 
     if (event?.success) {
-      event.markUsed?.();
       captchaRef.current?.hide?.();
       setVerified(true);
-      onToken?.(message);
+      onToken?.(message, event.markUsed);
     } else if (message !== 'loading' && message !== 'expired') {
       setVerified(false);
       onToken?.(null);
