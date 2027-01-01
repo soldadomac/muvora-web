@@ -10,6 +10,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import * as Location from 'expo-location';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { supabase } from './Supabase.js';
+import { posthog } from './posthog';
 import BusinessBooking from './BusinessBooking';
 
 const PASSWORD_RECOVERY_STORAGE_KEY = 'muvora_password_recovery_state_v1';
@@ -838,6 +839,24 @@ useEffect(() => {
   loadProfile();
   return () => { active = false; };
 }, [authUser?.id]);
+
+// POSTHOG: identifica o usuário pelo id estável do Supabase ao entrar (login, cadastro,
+// Google, passkey ou sessão restaurada) e faz reset ao sair.
+const posthogIdentifiedId = useRef(null);
+useEffect(() => {
+  const userId = authUser?.id;
+  if (userId) {
+    if (posthogIdentifiedId.current === userId) return;
+    posthogIdentifiedId.current = userId;
+    posthog?.identify(String(userId), {
+      email: authUser.email || undefined,
+      name: authUser.user_metadata?.full_name || undefined
+    });
+  } else if (posthogIdentifiedId.current) {
+    posthogIdentifiedId.current = null;
+    posthog?.reset();
+  }
+}, [authUser?.id]);
 // ENTRAR NA MUVORA
 async function handleLogin() {
   if (!authEmail.trim() || !authPassword) {
@@ -860,8 +879,12 @@ async function handleLogin() {
     setPage('home');
     setActiveTab('Início');
 
+    posthog?.capture('user_logged_in', { method: 'password' });
+    posthog?.logger.info('password login succeeded');
+
     Alert.alert('Bem-vindo!', 'Você entrou na MUVORA.');
   } catch (error) {
+    posthog?.logger.warn('password login failed');
     Alert.alert('Não foi possível entrar', error.message);
   } finally {
     setAuthLoading(false);
@@ -885,6 +908,7 @@ async function handleGoogleLogin() {
       options: { redirectTo, skipBrowserRedirect: !isWeb, scopes: 'openid email profile', queryParams: { prompt: 'select_account' } }
     });
     if (error) throw error;
+    posthog?.capture('user_logged_in', { method: 'google_started' });
     if (!isWeb && data?.url) await Linking.openURL(data.url);
   } catch (error) {
     Alert.alert('Login com Google', error?.message || 'Não foi possível iniciar o acesso com Google.');
@@ -919,6 +943,8 @@ async function handleRegister() {
     });
 
     if (error) throw error;
+
+    posthog?.capture('user_signed_up', { method: 'password', email_confirmation_required: !data.session });
 
     if (data.session) {
       setAuthUser(data.user);
@@ -959,6 +985,8 @@ async function handlePasswordRecovery() {
     );
 
     if (error) throw error;
+
+    posthog?.capture('password_recovery_requested');
 
     setAuthFeedback({
       type: 'success',
@@ -1012,6 +1040,7 @@ async function handlePasskeyLogin() {
     setAuthUser(data.user);
     setPage('home');
     setActiveTab('Início');
+    posthog?.capture('user_logged_in', { method: 'passkey' });
     Alert.alert('Bem-vindo!', 'Acesso à MUVORA realizado com sua passkey.');
   } catch (error) {
     Alert.alert('Não foi possível entrar com biometria', error?.message || 'Tente novamente ou entre com e-mail e senha.');
@@ -1029,6 +1058,7 @@ async function handleRegisterPasskey() {
     setPasskeyBusy(true);
     const { data, error } = await supabase.auth.registerPasskey();
     if (error) throw error;
+    posthog?.capture('passkey_registered');
     Alert.alert('Biometria ativada!', 'A passkey foi cadastrada neste dispositivo.');
     await loadPasskeys();
   } catch (error) {
@@ -1185,6 +1215,8 @@ async function handleLogout() {
     const { error } = await supabase.auth.signOut();
 
     if (error) throw error;
+
+    posthog?.capture('user_logged_out');
 
     setAuthUser(null);
     setPage('home');
@@ -1915,6 +1947,12 @@ async function handleLogout() {
 
     const url = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 
+    posthog?.capture('seller_whatsapp_opened', {
+      listing_id: String(product.id),
+      category: product.category || '',
+      subcategory: product.subcategory || ''
+    });
+
     try {
       await Linking.openURL(url);
     } catch {
@@ -2100,6 +2138,11 @@ async function handleLogout() {
         console.warn('Falha ao limpar oferta do comparador:', comparisonDeleteError);
       }
 
+      posthog?.capture('listing_deleted', {
+        listing_id: String(product.id),
+        category: product.category || '',
+        subcategory: product.subcategory || ''
+      });
       setProducts(old => old.filter(item => String(item.id) !== String(product.id)));
       setPremiumListingIds(old => old.filter(id => String(id) !== String(product.id)));
       if (Platform.OS === 'web') globalThis.alert?.('Anúncio excluído com sucesso.');
@@ -2407,6 +2450,10 @@ async function handleLogoPress() {
       Alert.alert('Contato indisponível', 'Este anunciante ainda não informou um WhatsApp válido.');
       return;
     }
+    posthog?.capture('comparison_whatsapp_opened', {
+      offer_id: offer?.id ? String(offer.id) : undefined,
+      category: offer?.category || ''
+    });
     const message = encodeURIComponent(`Olá! Encontrei o anúncio de ${offer.productTitle || 'produto'} no Comparador de Preços da MUVORA. Ainda está disponível?`);
     Linking.openURL(`https://wa.me/${phone}?text=${message}`).catch(() => {
       Alert.alert('Não foi possível abrir o WhatsApp', 'Tente novamente ou use o contato do anúncio.');
@@ -2727,6 +2774,7 @@ async function handleLogoPress() {
       }
     } catch (error) {
       console.error('Erro ao publicar anúncio:', error);
+      posthog?.logger.error('listing publish failed', { stage: String(publishStage || ''), is_edit: Boolean(editingListing) });
       Alert.alert(
         editingListing ? 'Não foi possível salvar as alterações' : 'Não foi possível publicar',
         `Falha na etapa: ${publishStage}.\n\n${error?.message || 'Verifique sua conexão e tente novamente.'}`
@@ -2737,6 +2785,14 @@ async function handleLogoPress() {
     }
 
     const wasEditing = Boolean(editingListing);
+    posthog?.logger.info('listing published', { is_edit: wasEditing });
+    posthog?.capture('listing_published', {
+      listing_id: String(newProduct.id),
+      category: newProduct.category || '',
+      subcategory: newProduct.subcategory || '',
+      seller_type: newProduct.type || '',
+      is_edit: wasEditing
+    });
     setEditingListing(null);
     setProducts(old => wasEditing
       ? old.map(item => String(item.id) === String(newProduct.id) ? newProduct : item)
@@ -2825,6 +2881,13 @@ async function handleLogoPress() {
       if (!data?.id) throw new Error('O banco não confirmou o registro do impulsionamento.');
 
       // Só ativa no aparelho depois que o banco confirmar a gravação.
+      posthog?.capture('listing_promotion_activated', {
+        listing_id: listingId,
+        plan_name: plan.name,
+        amount,
+        duration_days: plan.days,
+        is_demo: true
+      });
       setPremiumListingIds(old => Array.from(new Set([...old, listingId])));
       setProducts(old => old.map(item => String(item.id) === listingId
         ? { ...item, promotionPlan: plan.name, promotionEndsAt: endsAt.toISOString(), isPremium: true }
@@ -2882,6 +2945,12 @@ async function handleLogoPress() {
       try {
         const { error } = await supabase.from('marketplace_promotions').insert({ listing_id: selectedBillingItem.listingId, owner_id: authUser.id, plan_name: selectedBillingItem.plan, amount: selectedBillingItem.amount, payment_status: 'pending', status: 'pending' });
         if (error) throw error;
+        posthog?.capture('promotion_order_registered', {
+          listing_id: selectedBillingItem.listingId ? String(selectedBillingItem.listingId) : undefined,
+          plan_name: selectedBillingItem.plan,
+          amount: selectedBillingItem.amount,
+          payment_method: paymentMethod
+        });
         if (Platform.OS === 'web') globalThis.alert?.('Pedido de impulsionamento registrado. O anúncio só será destacado após a integração e confirmação do pagamento.');
         else Alert.alert('Pedido registrado', 'O anúncio só será destacado após a confirmação real do pagamento.');
         setSelectedBillingItem(null); setPromotionListing(null); setPage('myAds');
@@ -3262,6 +3331,14 @@ async function handleLogoPress() {
         .select()
         .single();
       if (error) throw error;
+      posthog?.capture('business_promotion_published', {
+        promotion_id: String(data.id),
+        category: promotionCategory,
+        media_type: media.type,
+        targeting_scope: promotionScope,
+        duration_days: promotionDuration,
+        has_discount: Boolean(promoValue)
+      });
       setBusinessPromotions(old => [data, ...old]);
       setSelectedBusinessPromotion(data);
       setPage('offerDetail');
@@ -6603,6 +6680,11 @@ async function handleLogoPress() {
         .select('id,name,business_type,city,state,status,created_at,public_slug,logo_url')
         .single();
       if (error) throw error;
+      posthog?.capture('business_created', {
+        business_id: String(data.id),
+        business_type: data.business_type,
+        state: data.state
+      });
       setSelectedBusiness(data);
       setMyBusinesses(current => [data, ...current]);
       await openBusinessManagement(data);
