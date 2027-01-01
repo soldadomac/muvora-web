@@ -1210,6 +1210,7 @@ async function handleLogout() {
   const [adminSectionLoading, setAdminSectionLoading] = useState(false);
   const [adminSectionError, setAdminSectionError] = useState('');
   const [adminActionLoadingId, setAdminActionLoadingId] = useState(null);
+  const [adminPendingAction, setAdminPendingAction] = useState(null);
   useEffect(() => {
     if (authUser?.id) return;
     setAdminAuthorized(false);
@@ -5966,16 +5967,10 @@ async function handleLogoPress() {
     const isPaidRequired = action.status === 'active' &&
       ((action.type === 'ad_campaign' && adminRecords.find(r => r.campaign_id === action.id)?.payment_status !== 'paid') ||
        (action.type === 'store_subscription' && adminRecords.find(r => r.subscription_id === action.id)?.payment_status !== 'paid'));
-    Alert.alert(
-      'Confirmar alteração',
-      isPaidRequired
-        ? 'O banco só permitirá ativar este item se o pagamento estiver confirmado. Deseja tentar?'
-        : 'Confirma alterar o status deste registro?',
-      [
-        { text: 'Voltar', style: 'cancel' },
-        { text: 'Confirmar', onPress: () => executeAdminStatusChange(action) }
-      ]
-    );
+    setAdminPendingAction({
+      ...action,
+      requiresPaidConfirmation: isPaidRequired
+    });
   }
 
   async function executeAdminStatusChange(action) {
@@ -5999,6 +5994,7 @@ async function handleLogoPress() {
           ? 'Analisada pela administração MUVORA.' : null
       });
       if (error) throw error;
+      setAdminPendingAction(null);
       Alert.alert('Atualização concluída', 'O status foi atualizado e a operação foi registrada na auditoria.');
       await loadAdminSection(adminSection);
       await loadAdminDashboard();
@@ -6152,6 +6148,24 @@ async function handleLogoPress() {
                 {Object.entries(record).slice(0, 9).map(([key, value]) => (
                   <Text style={styles.orderInfo} key={key}>{key.replace(/_/g, ' ')}: {adminDisplayValue(value)}</Text>
                 ))}
+                {adminPendingAction?.id === (record.report_id || record.store_id || record.campaign_id || record.subscription_id) && (
+                  <View style={{ marginTop: 12, padding: 12, backgroundColor: '#243640', borderColor: C.gold, borderWidth: 1, borderRadius: 10 }}>
+                    <Text style={{ color: C.white, fontWeight: '700', marginBottom: 6 }}>Confirmar alteração para: {adminStatusLabel(adminPendingAction.status)}</Text>
+                    <Text style={styles.orderInfo}>
+                      {adminPendingAction.requiresPaidConfirmation
+                        ? 'A ativação só será aceita se o pagamento estiver confirmado.'
+                        : 'Esta ação será registrada na auditoria administrativa.'}
+                    </Text>
+                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                      <Pressable onPress={() => setAdminPendingAction(null)} disabled={!!adminActionLoadingId} style={{ padding: 10, borderRadius: 8, backgroundColor: C.card }}>
+                        <Text style={{ color: C.white, fontWeight: '700' }}>Voltar</Text>
+                      </Pressable>
+                      <Pressable onPress={() => executeAdminStatusChange(adminPendingAction)} disabled={!!adminActionLoadingId} style={{ padding: 10, borderRadius: 8, backgroundColor: C.green }}>
+                        <Text style={{ color: '#101820', fontWeight: '800' }}>{adminActionLoadingId === adminPendingAction.id ? 'Salvando...' : 'Confirmar alteração'}</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                )}
                 {adminAvailableStatusActions(record).length > 0 && (
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 10, gap: 8 }}>
                     {adminAvailableStatusActions(record).map(action => (
