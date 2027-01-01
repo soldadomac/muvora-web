@@ -1909,7 +1909,8 @@ async function handleLogout() {
         mediaTypes: ['images'],
         allowsMultipleSelection: true,
         selectionLimit: 8,
-        quality: 1,
+        // Reduz o peso das fotos no Android/iOS antes do envio.
+        quality: 0.72,
         base64: true
       });
 
@@ -2497,6 +2498,7 @@ async function handleLogoPress() {
           .from('muvora-listing-images')
           .upload(filePath, imageBytes.buffer, {
             contentType: mimeExtension[mimeType] ? mimeType : 'image/jpeg',
+            cacheControl: '31536000',
             upsert: false
           });
 
