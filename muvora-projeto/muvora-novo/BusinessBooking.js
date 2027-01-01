@@ -124,15 +124,21 @@ export default function BusinessBooking({ slug }) {
       setSelectedSlot(null);
       setError('');
       try {
-        const { data: exception, error: exceptionError } = await supabase
+        let exceptionQuery = supabase
           .from('business_schedule_exceptions')
-          .select('title,is_closed,opens_at,closes_at')
+          .select('staff_id,title,is_closed,opens_at,closes_at')
           .eq('store_id', store.id)
-          .eq('exception_date', date)
-          .is('staff_id', null)
-          .maybeSingle();
+          .eq('exception_date', date);
+        if (staffId) {
+          exceptionQuery = exceptionQuery.or(`staff_id.is.null,staff_id.eq.${staffId}`);
+        } else {
+          exceptionQuery = exceptionQuery.is('staff_id', null);
+        }
+        const { data: exceptions, error: exceptionError } = await exceptionQuery;
         if (exceptionError) throw exceptionError;
-        if (alive) setScheduleException(exception || null);
+        const exception = (exceptions || []).find(item => item.staff_id === staffId) ||
+          (exceptions || []).find(item => item.staff_id == null) || null;
+        if (alive) setScheduleException(exception);
         if (exception?.is_closed) {
           if (alive) setSlots([]);
           return;
