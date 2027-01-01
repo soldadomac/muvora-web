@@ -6,6 +6,7 @@ import {
 } from 'react-native';
 
 import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
 import * as Location from 'expo-location';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { supabase } from './Supabase.js';
@@ -1959,20 +1960,47 @@ async function handleLogout() {
         mediaTypes: ['images'],
         allowsMultipleSelection: true,
         selectionLimit: 8,
-        // Reduz o peso das fotos no Android/iOS antes do envio.
-        quality: 0.72,
-        base64: true
+        // A compressão e o redimensionamento são feitos abaixo, em etapa única.
+        quality: 1,
+        base64: false
       });
 
       if (result.canceled || !result.assets) return;
 
-      const newImages = result.assets.map(asset => ({
-        uri: asset.uri,
-        // Manter os bytes retornados pelo ImagePicker: publishDemo usa base64
-        // para enviar a imagem ao Supabase Storage no React Native.
-        base64: asset.base64 || null,
-        mimeType: asset.mimeType || 'image/jpeg',
-        name: asset.fileName || 'Foto do anúncio'
+      const newImages = await Promise.all(result.assets.map(async asset => {
+        const dimensions = await new Promise((resolve, reject) => {
+          Image.getSize(asset.uri, (width, height) => resolve({ width, height }), reject);
+        });
+        const largestSide = Math.max(dimensions.width, dimensions.height);
+        const scale = Math.min(1, 1600 / largestSide);
+        const resize = scale < 1
+          ? {
+              resize: {
+                width: Math.max(1, Math.round(dimensions.width * scale)),
+                height: Math.max(1, Math.round(dimensions.height * scale))
+              }
+            }
+          : null;
+        const optimized = await ImageManipulator.manipulateAsync(
+          asset.uri,
+          resize ? [resize] : [],
+          {
+            compress: 0.78,
+            format: ImageManipulator.SaveFormat.JPEG,
+            base64: true
+          }
+        );
+
+        if (!optimized?.base64) {
+          throw new Error('Não foi possível preparar uma das fotos. Tente selecioná-la novamente.');
+        }
+
+        return {
+          uri: optimized.uri,
+          base64: optimized.base64,
+          mimeType: 'image/jpeg',
+          name: asset.fileName || 'Foto do anúncio'
+        };
       }));
 
       setProductImages(old => [...old, ...newImages].slice(0, 8));
