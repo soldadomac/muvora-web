@@ -1320,10 +1320,15 @@ async function handleLogout() {
     return () => { supabase.removeChannel(channel); };
   }, [page, selectedBusiness?.id]);
 
-  // Somente campanhas com pagamento confirmado e período ativo entram nos destaques.
+  // Atualiza os destaques ao entrar em uma tela e periodicamente,
+  // para que impulsionamentos feitos por outras contas apareçam sem reabrir o app.
   useEffect(() => {
     let active = true;
+    let refreshing = false;
+
     async function loadPaidPromotions() {
+      if (refreshing) return;
+      refreshing = true;
       try {
         const now = new Date().toISOString();
         const { data, error } = await supabase
@@ -1336,15 +1341,23 @@ async function handleLogout() {
           .lte('starts_at', now)
           .gt('ends_at', now);
         if (error) throw error;
-        if (active) setPremiumListingIds((data || []).map(item => String(item.listing_id)));
+        if (active) setPremiumListingIds(Array.from(new Set((data || []).map(item => String(item.listing_id)))));
       } catch (error) {
-        console.log('Não foi possível carregar anúncios Premium:', error.message);
-        if (active) setPremiumListingIds([]);
+        // Mantém os destaques já carregados se houver uma falha temporária de rede.
+        console.log('Não foi possível atualizar anúncios Premium:', error.message);
+      } finally {
+        refreshing = false;
       }
     }
+
     loadPaidPromotions();
-    return () => { active = false; };
-  }, []);
+    const refreshInterval = setInterval(loadPaidPromotions, 12000);
+
+    return () => {
+      active = false;
+      clearInterval(refreshInterval);
+    };
+  }, [page]);
 
   // CARREGAR ANÚNCIOS PUBLICADOS NO SUPABASE
   useEffect(() => {
