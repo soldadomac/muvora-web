@@ -1,58 +1,72 @@
-import React, { useRef, useState } from 'react';
-import { View, Text, Pressable } from 'react-native';
-import ConfirmHcaptcha from '@hcaptcha/react-native-hcaptcha';
+import React, { useState } from 'react';
+import { View, Text } from 'react-native';
+import { Hcaptcha } from '@hcaptcha/react-native-hcaptcha';
 
 export default function AuthCaptcha({ siteKey, onToken }) {
-  const captchaRef = useRef(null);
   const [verified, setVerified] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
 
   function handleMessage(event) {
     const message = event?.nativeEvent?.data;
     if (!message) return;
 
+    // "open" only means the visual challenge opened; it is not a token.
     if (message === 'open') return;
-    if (message === 'challenge-closed') {
-      captchaRef.current?.hide?.();
+
+    if (event?.success && message.length > 35) {
+      setVerified(true);
+      setErrorMessage('');
+      onToken?.(message, event.markUsed);
       return;
     }
 
-    if (event?.success) {
-      captchaRef.current?.hide?.();
-      setVerified(true);
-      onToken?.(message, event.markUsed);
-    } else if (message !== 'loading') {
+    if (message === 'challenge-closed' || message === 'cancel') {
       setVerified(false);
       onToken?.(null);
+      return;
     }
+
+    // Ignore normal SDK lifecycle messages; show real loading/script errors.
+    if (
+      message === 'loading' ||
+      message === '__hcaptcha_ready__' ||
+      message === 'challenge-expired'
+    ) {
+      return;
+    }
+
+    setVerified(false);
+    onToken?.(null);
+    setErrorMessage(
+      message === 'script-error'
+        ? 'Não foi possível carregar o hCaptcha. Verifique a conexão e tente novamente.'
+        : 'A verificação não foi carregada corretamente. Tente novamente.'
+    );
   }
 
   return (
-    <View style={{ marginBottom: 18 }}>
-      <Pressable
-        onPress={() => captchaRef.current?.show?.()}
-        style={{
-          backgroundColor: '#1C2A34',
-          borderWidth: 1,
-          borderColor: verified ? '#16B8A6' : '#40515D',
-          borderRadius: 12,
-          padding: 15,
-          alignItems: 'center'
-        }}
-      >
-        <Text style={{ color: verified ? '#16B8A6' : '#FFFFFF', fontWeight: '700' }}>
-          {verified ? '✓ Verificação concluída' : 'Verificar que não sou robô'}
-        </Text>
-      </Pressable>
-      <Text style={{ color: '#9BAAB5', fontSize: 11, marginTop: 7, textAlign: 'center' }}>
-        Toque acima para abrir a verificação hCaptcha.
-      </Text>
-      <ConfirmHcaptcha
-        ref={captchaRef}
+    <View style={{ width: '100%', minHeight: 94, marginBottom: 18, alignItems: 'center' }}>
+      <Hcaptcha
         siteKey={siteKey}
-        baseUrl="https://hcaptcha.com"
+        url="https://hcaptcha.com"
+        size="normal"
         languageCode="pt"
+        theme="dark"
+        showLoading={true}
+        loadingIndicatorColor="#16B8A6"
+        sentry={true}
+        backgroundColor="transparent"
         onMessage={handleMessage}
+        style={{ width: 304, height: 82, backgroundColor: 'transparent' }}
       />
+      <Text style={{ color: verified ? '#16B8A6' : '#9BAAB5', fontSize: 11, marginTop: 5, textAlign: 'center' }}>
+        {verified ? '✓ Verificação concluída' : 'Verificação de segurança hCaptcha'}
+      </Text>
+      {!!errorMessage && (
+        <Text style={{ color: '#FF9AA5', fontSize: 11, marginTop: 5, textAlign: 'center' }}>
+          {errorMessage}
+        </Text>
+      )}
     </View>
   );
 }
