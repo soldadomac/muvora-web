@@ -1,0 +1,47 @@
+name: MUVORA Teste - Gerar APK com módulo nativo
+
+on:
+  push:
+    branches:
+      - teste-muvora-negocios
+    paths:
+      - "muvora-projeto/muvora-novo/package.json"
+      - "muvora-projeto/muvora-novo/app.json"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Gerar APK Android de teste
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: muvora-projeto/muvora-novo
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar dependências
+        run: npm install --no-audit --no-fund
+
+      - name: Salvar lockfile sincronizado
+        run: |
+          if ! git diff --quiet -- package-lock.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package-lock.json
+            git commit -m "Sincronizar lockfile do módulo de imagens"
+            git push
+          fi
+
+      - name: Gerar APK de teste no EAS
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: npx eas-cli@latest build --profile preview --platform android --non-interactive
