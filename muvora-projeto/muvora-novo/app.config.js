@@ -5,5 +5,8 @@ module.exports = ({ config }) => ({
     ...config.extra,
     posthogProjectToken: process.env.POSTHOG_PROJECT_TOKEN,
     posthogHost: process.env.POSTHOG_HOST || 'https://us.i.posthog.com',
+    posthogEnvironment:
+      process.env.POSTHOG_ENVIRONMENT ||
+      (process.env.NODE_ENV === 'production' ? 'production' : 'development'),
   },
 });
