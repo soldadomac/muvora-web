@@ -7768,6 +7768,7 @@ const styles = StyleSheet.create({
   },
 
   detailBox: {
+    width: '100%', alignSelf: 'stretch',
     backgroundColor: C.card, borderRadius: 18,
     padding: 22, alignItems: 'center', marginBottom: 15
   },
@@ -7776,15 +7777,13 @@ const styles = StyleSheet.create({
     width: '100%', alignSelf: 'stretch', marginBottom: 12
   },
   productSingleImageWrap: {
-    width: '100%', minWidth: 0, flexDirection: 'row',
-    alignItems: 'center', justifyContent: 'center',
-    alignSelf: 'center'
+    width: '100%', alignSelf: 'stretch', minWidth: 0,
+    alignItems: 'center', justifyContent: 'center'
   },
   productSingleImage: {
-    width: '100%', height: 210, maxWidth: '100%',
-    alignSelf: 'center', marginLeft: 'auto', marginRight: 'auto',
-    borderRadius: 12, backgroundColor: '#101820',
-    objectFit: 'contain', objectPosition: 'center'
+    width: '100%', height: 210,
+    alignSelf: 'center', borderRadius: 12,
+    backgroundColor: '#101820'
   },
   productGalleryScroll: {
     width: '100%', height: 178, flexGrow: 0
