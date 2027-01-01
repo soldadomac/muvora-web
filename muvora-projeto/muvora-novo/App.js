@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   View, Text, TextInput, ScrollView, Pressable,
-  StyleSheet, SafeAreaView, StatusBar, Alert, Image, Linking, Platform, BackHandler
+  StyleSheet, SafeAreaView, StatusBar, Alert, Image, Linking, Platform, BackHandler, useWindowDimensions
 } from 'react-native';
 
 import * as ImagePicker from 'expo-image-picker';
@@ -476,6 +476,8 @@ const moduleCategoryIcons = {
 };
 
 export default function App() {
+  const { width: viewportWidth } = useWindowDimensions();
+  const productImageWidth = Math.max(0, viewportWidth - 84);
 // AUTENTICAÇÃO GLOBAL MUVORA
 const [authUser, setAuthUser] = useState(null);
 const [publicBookingSlug, setPublicBookingSlug] = useState('');
@@ -4137,10 +4139,10 @@ async function handleLogoPress() {
           {images.length > 0 ? (
             <View style={styles.productGallery}>
               {images.length === 1 ? (
-                <View style={styles.productSingleImageWrap}>
+                <View style={[styles.productSingleImageWrap, { width: productImageWidth }]}>
                   <Image
                     source={{ uri: typeof images[0] === 'string' ? images[0] : images[0].uri }}
-                    style={styles.productSingleImage}
+                    style={[styles.productSingleImage, { width: productImageWidth }]}
                     resizeMode="contain"
                   />
                 </View>
@@ -4156,10 +4158,10 @@ async function handleLogoPress() {
                   decelerationRate="fast"
                 >
                   {images.map((img, index) => (
-                    <View key={index} style={styles.productDetailImageWrap}>
+                    <View key={index} style={[styles.productDetailImageWrap, { width: productImageWidth, minWidth: productImageWidth }]}>
                       <Image
                         source={{ uri: typeof img === 'string' ? img : img.uri }}
-                        style={styles.productDetailImage}
+                        style={[styles.productDetailImage, { width: productImageWidth }]}
                         resizeMode="contain"
                       />
                     </View>
@@ -7775,30 +7777,30 @@ const styles = StyleSheet.create({
   },
   detailIcon: { fontSize: 75, marginBottom: 15 },
   productGallery: {
-    width: '100%', alignSelf: 'stretch', marginBottom: 12
+    alignSelf: 'center', width: '100%', marginBottom: 12,
+    alignItems: 'center'
   },
   productSingleImageWrap: {
-    width: '100%', alignSelf: 'stretch', minWidth: 0,
+    alignSelf: 'center', minWidth: 0,
     alignItems: 'center', justifyContent: 'center'
   },
   productSingleImage: {
-    width: '100%', height: 210,
-    alignSelf: 'center', borderRadius: 12,
+    height: 210, alignSelf: 'center', borderRadius: 12,
     backgroundColor: '#101820'
   },
   productGalleryScroll: {
-    width: '100%', height: 178, flexGrow: 0
+    alignSelf: 'center', height: 178, flexGrow: 0
   },
   productGalleryContent: {
     alignItems: 'center', justifyContent: 'center',
     flexGrow: 1, paddingHorizontal: 2
   },
   productDetailImageWrap: {
-    width: '100%', minWidth: '100%', height: 178,
+    height: 178,
     alignItems: 'center', justifyContent: 'center'
   },
   productDetailImage: {
-    width: '100%', height: 165,
+    height: 165,
     borderRadius: 12,
     backgroundColor: '#101820'
   },
