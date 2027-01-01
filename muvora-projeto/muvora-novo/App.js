@@ -1,14 +1,20 @@
 import React, { useState, useEffect, useRef } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   View, Text, TextInput, ScrollView, Pressable,
-  StyleSheet, SafeAreaView, StatusBar, Alert, Image, Linking, Platform, BackHandler
+  StyleSheet, SafeAreaView, StatusBar, Alert, Image, Linking, Platform, BackHandler, useWindowDimensions
 } from 'react-native';
 
 import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
 import * as Location from 'expo-location';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { supabase } from './Supabase.js';
 import BusinessBooking from './BusinessBooking';
+import AuthCaptcha from './AuthCaptcha';
+
+const PASSWORD_RECOVERY_STORAGE_KEY = 'muvora_password_recovery_state_v1';
+const MARKETPLACE_PAGE_SIZE = 20;
 
 const C = {
   bg: '#101820', card: '#1C2A34', border: '#2B3B46',
@@ -321,29 +327,8 @@ function getMarketplaceDetailFields(category, subcategory) {
   ];
 }
 
-const initialProducts = [
-  {
-    id: 1, title: 'Smartphone', category: 'Eletrônicos',
-    subcategory: 'Celulares', price: 'R$ 1.200,00',
-    seller: 'Loja Exemplo', type: 'Loja', icon: '📱',
-    description: 'Produto demonstrativo da MUVORA.',
-    images: [], condition: 'Novo', location: 'Porto Velho - RO'
-  },
-  {
-    id: 2, title: 'Sofá de 3 lugares', category: 'Casa e móveis',
-    subcategory: 'Sofás', price: 'R$ 850,00',
-    seller: 'Vendedor Exemplo', type: 'Pessoa física',
-    icon: '🛋️', description: 'Anúncio demonstrativo.',
-    images: [], condition: 'Usado', location: 'Porto Velho - RO'
-  },
-  {
-    id: 3, title: 'Notebook', category: 'Eletrônicos',
-    subcategory: 'Notebooks', price: 'R$ 2.400,00',
-    seller: 'Loja Exemplo', type: 'Loja', icon: '💻',
-    description: 'Produto demonstrativo da MUVORA.',
-    images: [], condition: 'Novo', location: 'Porto Velho - RO'
-  }
-];
+// O Marketplace começa vazio e exibe somente anúncios reais carregados do banco.
+const initialProducts = [];
 
 const initialAds = [
   {
@@ -494,10 +479,14 @@ const [profilePhotoUploading, setProfilePhotoUploading] = useState(false);
 const [authNewPassword, setAuthNewPassword] = useState('');
 const [authConfirmPassword, setAuthConfirmPassword] = useState('');
 const [authFeedback, setAuthFeedback] = useState(null);
+const [captchaToken, setCaptchaToken] = useState(null);
+const [captchaMarkUsed, setCaptchaMarkUsed] = useState(null);
+const [captchaKey, setCaptchaKey] = useState(0);
 // Evita que o retorno do OAuth do Google seja interpretado como recuperação de senha.
 const googleOAuthPending = useRef(false);
 const passwordRecoveryPending = useRef(false);
 const passwordRecoveryCompleted = useRef(false);
+const initialRecoveryCheckPending = useRef(true);
 const googleOAuthTimeout = useRef(null);
 const clearGoogleOAuthPending = () => {
   googleOAuthPending.current = false;
@@ -537,6 +526,7 @@ useEffect(() => {
         setAuthLoading(true);
         if (oauthError) throw new Error(oauthError);
 
+        await AsyncStorage.setItem(PASSWORD_RECOVERY_STORAGE_KEY, 'pending');
         if (code) {
           const { error } = await supabase.auth.exchangeCodeForSession(code);
           if (error) throw error;
@@ -643,13 +633,48 @@ useEffect(() => {
     if (!mounted) return;
     authEventReceived = true;
     const sessionUser = session?.user ?? null;
-    setAuthUser(sessionUser);
+    // Sessão de recuperação é temporária: nunca representa acesso autenticado ao app.
+    setAuthUser(passwordRecoveryPending.current || event === 'PASSWORD_RECOVERY' ? null : sessionUser);
 
     if (event === 'INITIAL_SESSION') {
-      applyInitialPatternLock(sessionUser);
+      // Recuperação pendente precisa sobreviver ao fechamento/reabertura do APK.
+      AsyncStorage.getItem(PASSWORD_RECOVERY_STORAGE_KEY).then(async recoveryState => {
+        if (!mounted) return;
+        if (recoveryState === 'pending' && sessionUser) {
+          passwordRecoveryPending.current = true;
+          setAuthUser(null);
+          passwordRecoveryCompleted.current = false;
+          setPatternLocked(false);
+          setPage('resetPassword');
+        } else {
+          passwordRecoveryPending.current = false;
+          passwordRecoveryCompleted.current = false;
+          if (recoveryState) {
+            await AsyncStorage.removeItem(PASSWORD_RECOVERY_STORAGE_KEY).catch(() => {});
+          }
+          applyInitialPatternLock(sessionUser);
+        }
+        initialRecoveryCheckPending.current = false;
+        setAuthLoading(false);
+      }).catch(error => {
+        console.log('Não foi possível verificar o estado da recuperação:', error?.message);
+        if (mounted) {
+          // Se não for possível validar o estado local, não concede acesso a uma sessão já aberta.
+          if (sessionUser) {
+            setAuthUser(null);
+            supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+          }
+          initialRecoveryCheckPending.current = false;
+          setAuthLoading(false);
+        }
+      });
+      return;
     } else if (event === 'PASSWORD_RECOVERY') {
       passwordRecoveryPending.current = true;
       passwordRecoveryCompleted.current = false;
+      AsyncStorage.setItem(PASSWORD_RECOVERY_STORAGE_KEY, 'pending').catch(error =>
+        console.log('Não foi possível persistir a recuperação pendente:', error?.message)
+      );
       setPatternLocked(false);
       setPage('resetPassword');
     } else if (event === 'SIGNED_IN') {
@@ -664,7 +689,7 @@ useEffect(() => {
       setPatternLocked(false);
     }
 
-    setAuthLoading(false);
+    if (!initialRecoveryCheckPending.current) setAuthLoading(false);
   });
 
   async function checkSession() {
@@ -717,6 +742,7 @@ useEffect(() => {
         setAuthConfirmPassword('');
         setPage('resetPassword');
 
+        await AsyncStorage.setItem(PASSWORD_RECOVERY_STORAGE_KEY, 'pending');
         if (code) {
           const { error } = await supabase.auth.exchangeCodeForSession(code);
           if (error) throw error;
@@ -823,15 +849,22 @@ async function handleLogin() {
     return;
   }
 
+  if (!captchaToken) {
+    Alert.alert('Verificação necessária', 'Conclua a verificação de segurança antes de entrar.');
+    return;
+  }
+
   try {
     setAuthLoading(true);
 
     const { data, error } = await supabase.auth.signInWithPassword({
       email: authEmail.trim().toLowerCase(),
-      password: authPassword
+      password: authPassword,
+      options: { captchaToken }
     });
 
     if (error) throw error;
+    captchaMarkUsed?.();
 
     setPatternLocked(false);
     setAuthUser(data.user);
@@ -843,6 +876,9 @@ async function handleLogin() {
     Alert.alert('Não foi possível entrar', error.message);
   } finally {
     setAuthLoading(false);
+    setCaptchaToken(null);
+    setCaptchaMarkUsed(null);
+    setCaptchaKey(key => key + 1);
   }
 }
 
@@ -882,6 +918,10 @@ async function handleRegister() {
     Alert.alert('Senha inválida', 'Use pelo menos 6 caracteres.');
     return;
   }
+  if (!captchaToken) {
+    Alert.alert('Verificação necessária', 'Conclua a verificação de segurança antes de criar sua conta.');
+    return;
+  }
 
   try {
     setAuthLoading(true);
@@ -892,11 +932,13 @@ async function handleRegister() {
       options: {
         data: {
           full_name: authName.trim()
-        }
+        },
+        captchaToken
       }
     });
 
     if (error) throw error;
+    captchaMarkUsed?.();
 
     if (data.session) {
       setAuthUser(data.user);
@@ -913,6 +955,9 @@ async function handleRegister() {
     Alert.alert('Erro no cadastro', error.message);
   } finally {
     setAuthLoading(false);
+    setCaptchaToken(null);
+    setCaptchaMarkUsed(null);
+    setCaptchaKey(key => key + 1);
   }
 }
 
@@ -920,6 +965,11 @@ async function handleRegister() {
 async function handlePasswordRecovery() {
   if (!authEmail.trim()) {
     setAuthFeedback({ type: 'error', title: 'E-mail necessário', message: 'Informe seu e-mail para receber o link de recuperação.' });
+    return;
+  }
+
+  if (!captchaToken) {
+    setAuthFeedback({ type: 'error', title: 'Verificação necessária', message: 'Conclua a verificação de segurança antes de solicitar a recuperação.' });
     return;
   }
 
@@ -932,11 +982,13 @@ async function handlePasswordRecovery() {
       {
         redirectTo: Platform.OS === 'web' && typeof window !== 'undefined'
           ? window.location.origin + '/?type=recovery'
-          : 'muvora://google-auth'
+          : 'muvora://google-auth',
+        captchaToken
       }
     );
 
     if (error) throw error;
+    captchaMarkUsed?.();
 
     setAuthFeedback({
       type: 'success',
@@ -951,6 +1003,9 @@ async function handlePasswordRecovery() {
     });
   } finally {
     setAuthLoading(false);
+    setCaptchaToken(null);
+    setCaptchaMarkUsed(null);
+    setCaptchaKey(key => key + 1);
   }
 }
 
@@ -1256,6 +1311,12 @@ async function handleLogout() {
   const [favorites, setFavorites] = useState([]);
 
   const [products, setProducts] = useState(initialProducts);
+  const [marketplaceLoading, setMarketplaceLoading] = useState(false);
+  const [marketplaceHasMore, setMarketplaceHasMore] = useState(true);
+  const marketplaceOffsetRef = useRef(0);
+  const marketplaceHasMoreRef = useRef(true);
+  const marketplaceLoadingRef = useRef(false);
+  const marketplaceGenerationRef = useRef(0);
   const [editingListing, setEditingListing] = useState(null);
   const [savingListing, setSavingListing] = useState(false);
   const [premiumListingIds, setPremiumListingIds] = useState([]);
@@ -1279,10 +1340,15 @@ async function handleLogout() {
     return () => { supabase.removeChannel(channel); };
   }, [page, selectedBusiness?.id]);
 
-  // Somente campanhas com pagamento confirmado e período ativo entram nos destaques.
+  // Atualiza os destaques ao entrar em uma tela e periodicamente,
+  // para que impulsionamentos feitos por outras contas apareçam sem reabrir o app.
   useEffect(() => {
     let active = true;
+    let refreshing = false;
+
     async function loadPaidPromotions() {
+      if (refreshing) return;
+      refreshing = true;
       try {
         const now = new Date().toISOString();
         const { data, error } = await supabase
@@ -1295,97 +1361,134 @@ async function handleLogout() {
           .lte('starts_at', now)
           .gt('ends_at', now);
         if (error) throw error;
-        if (active) setPremiumListingIds((data || []).map(item => String(item.listing_id)));
+        if (active) setPremiumListingIds(Array.from(new Set((data || []).map(item => String(item.listing_id)))));
       } catch (error) {
-        console.log('Não foi possível carregar anúncios Premium:', error.message);
-        if (active) setPremiumListingIds([]);
+        // Mantém os destaques já carregados se houver uma falha temporária de rede.
+        console.log('Não foi possível atualizar anúncios Premium:', error.message);
+      } finally {
+        refreshing = false;
       }
     }
+
     loadPaidPromotions();
-    return () => { active = false; };
-  }, []);
-
-  // CARREGAR ANÚNCIOS PUBLICADOS NO SUPABASE
-  useEffect(() => {
-    if (!authUser?.id) return;
-
-    let active = true;
-
-    async function loadMarketplaceListings() {
-      try {
-        const { data, error } = await supabase
-          .from('marketplace_listings_public')
-          .select('id,user_id,seller_type,title,description,category,subcategory,price,images,condition,address,city,state,created_at,property_details')
-          .order('created_at', { ascending: false });
-
-        if (error) throw error;
-
-        const savedProducts = (data || []).map(row => {
-          const details = row.property_details || {};
-          const images = Array.isArray(row.images)
-            ? row.images.map(image =>
-                typeof image === 'string'
-                  ? { uri: image, name: 'Foto do anúncio' }
-                  : image
-              )
-            : [];
-
-          return {
-            id: row.id,
-            title: row.title || '',
-            category: row.category || '',
-            subcategory: row.subcategory || '',
-            price: Number(row.price) || 0,
-            seller: row.seller_type === 'Loja' ? 'Loja' : 'Vendedor',
-            type: row.seller_type || 'Pessoa física',
-            icon: '📦',
-            description: row.description || '',
-            images,
-            condition: row.condition || '',
-            location: row.address || [row.city, row.state].filter(Boolean).join(' - '),
-            propertyPurpose: details.propertyPurpose || '',
-            bedrooms: details.bedrooms ?? '',
-            bathrooms: details.bathrooms ?? '',
-            parkingSpaces: details.parkingSpaces ?? '',
-            area: details.area ?? '',
-            landArea: details.landArea ?? '',
-            condominium: details.condominium || '',
-            iptu: details.iptu || '',
-            productDetails: details.productDetails || {},
-            address: {
-              city: row.city || '',
-              state: row.state || ''
-            },
-            addressStreet: '',
-            addressNumber: '',
-            addressZip: '',
-            addressNeighborhood: '',
-            addressCity: row.city || '',
-            addressState: row.state || '',
-            sellerWhatsApp: '',
-            coordinates: null,
-            userId: row.user_id,
-            createdAt: row.created_at
-          };
-        });
-
-        if (active) {
-          setProducts(old => [
-            ...savedProducts,
-            ...old.filter(product =>
-              !savedProducts.some(saved => saved.id === product.id)
-            )
-          ]);
-        }
-      } catch (error) {
-        console.error('Erro ao carregar anúncios:', error);
-      }
-    }
-
-    loadMarketplaceListings();
+    const refreshInterval = setInterval(loadPaidPromotions, 12000);
 
     return () => {
       active = false;
+      clearInterval(refreshInterval);
+    };
+  }, [page]);
+
+  // PAGINAÇÃO DO MARKETPLACE: busca anúncios em blocos de 20.
+  async function loadMarketplacePage(reset = false) {
+    if (!authUser?.id || marketplaceLoadingRef.current) return;
+    if (!reset && !marketplaceHasMoreRef.current) return;
+
+    if (reset) {
+      marketplaceGenerationRef.current += 1;
+      marketplaceOffsetRef.current = 0;
+      marketplaceHasMoreRef.current = true;
+      setMarketplaceHasMore(true);
+    }
+
+    const requestGeneration = marketplaceGenerationRef.current;
+    const offset = reset ? 0 : marketplaceOffsetRef.current;
+    marketplaceLoadingRef.current = true;
+    setMarketplaceLoading(true);
+
+    try {
+      const { data, error } = await supabase
+        .from('marketplace_listings_public')
+        .select('id,user_id,seller_type,title,description,category,subcategory,price,images,condition,address,city,state,created_at,property_details')
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(offset, offset + MARKETPLACE_PAGE_SIZE - 1);
+
+      if (error) throw error;
+      if (requestGeneration !== marketplaceGenerationRef.current) return;
+
+      const savedProducts = (data || []).map(row => {
+        const details = row.property_details || {};
+        const images = Array.isArray(row.images)
+          ? row.images.map(image =>
+              typeof image === 'string'
+                ? { uri: image, name: 'Foto do anúncio' }
+                : image
+            )
+          : [];
+
+        return {
+          id: row.id,
+          title: row.title || '',
+          category: row.category || '',
+          subcategory: row.subcategory || '',
+          price: Number(row.price) || 0,
+          seller: row.seller_type === 'Loja' ? 'Loja' : 'Vendedor',
+          type: row.seller_type || 'Pessoa física',
+          icon: '📦',
+          description: row.description || '',
+          images,
+          condition: row.condition || '',
+          location: row.address || [row.city, row.state].filter(Boolean).join(' - '),
+          propertyPurpose: details.propertyPurpose || '',
+          bedrooms: details.bedrooms ?? '',
+          bathrooms: details.bathrooms ?? '',
+          parkingSpaces: details.parkingSpaces ?? '',
+          area: details.area ?? '',
+          landArea: details.landArea ?? '',
+          condominium: details.condominium || '',
+          iptu: details.iptu || '',
+          productDetails: details.productDetails || {},
+          address: {
+            city: row.city || '',
+            state: row.state || ''
+          },
+          addressStreet: '',
+          addressNumber: '',
+          addressZip: '',
+          addressNeighborhood: '',
+          addressCity: row.city || '',
+          addressState: row.state || '',
+          sellerWhatsApp: '',
+          coordinates: null,
+          userId: row.user_id,
+          createdAt: row.created_at
+        };
+      });
+
+      marketplaceOffsetRef.current = offset + savedProducts.length;
+      marketplaceHasMoreRef.current = savedProducts.length === MARKETPLACE_PAGE_SIZE;
+      setMarketplaceHasMore(marketplaceHasMoreRef.current);
+
+      setProducts(old => {
+        const incomingIds = new Set(savedProducts.map(item => String(item.id)));
+        const existingIds = new Set(old.map(item => String(item.id)));
+        const newItems = savedProducts.filter(item => !existingIds.has(String(item.id)));
+        if (reset) {
+          // Uma nova carga substitui a lista inteira: não preserva dados locais/demo
+          // nem anúncios de uma sessão anterior.
+          return savedProducts;
+        }
+        return [...old, ...newItems];
+      });
+    } catch (error) {
+      if (requestGeneration === marketplaceGenerationRef.current) {
+        console.error('Erro ao carregar anúncios:', error);
+      }
+    } finally {
+      if (requestGeneration === marketplaceGenerationRef.current) {
+        marketplaceLoadingRef.current = false;
+        setMarketplaceLoading(false);
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!authUser?.id) return;
+    loadMarketplacePage(true);
+    return () => {
+      marketplaceGenerationRef.current += 1;
+      marketplaceLoadingRef.current = false;
     };
   }, [authUser?.id]);
 
@@ -1855,6 +1958,7 @@ async function handleLogout() {
     }
   }
 
+  // Fotos do Marketplace: redimensionamento e compressão antes do upload (runtime nativo 1.0.3).
   async function pickProductImages() {
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -1868,19 +1972,47 @@ async function handleLogout() {
         mediaTypes: ['images'],
         allowsMultipleSelection: true,
         selectionLimit: 8,
+        // A compressão e o redimensionamento são feitos abaixo, em etapa única.
         quality: 1,
-        base64: true
+        base64: false
       });
 
       if (result.canceled || !result.assets) return;
 
-      const newImages = result.assets.map(asset => ({
-        uri: asset.uri,
-        // Manter os bytes retornados pelo ImagePicker: publishDemo usa base64
-        // para enviar a imagem ao Supabase Storage no React Native.
-        base64: asset.base64 || null,
-        mimeType: asset.mimeType || 'image/jpeg',
-        name: asset.fileName || 'Foto do anúncio'
+      const newImages = await Promise.all(result.assets.map(async asset => {
+        const dimensions = await new Promise((resolve, reject) => {
+          Image.getSize(asset.uri, (width, height) => resolve({ width, height }), reject);
+        });
+        const largestSide = Math.max(dimensions.width, dimensions.height);
+        const scale = Math.min(1, 1600 / largestSide);
+        const resize = scale < 1
+          ? {
+              resize: {
+                width: Math.max(1, Math.round(dimensions.width * scale)),
+                height: Math.max(1, Math.round(dimensions.height * scale))
+              }
+            }
+          : null;
+        const optimized = await ImageManipulator.manipulateAsync(
+          asset.uri,
+          resize ? [resize] : [],
+          {
+            compress: 0.78,
+            format: ImageManipulator.SaveFormat.JPEG,
+            base64: true
+          }
+        );
+
+        if (!optimized?.base64) {
+          throw new Error('Não foi possível preparar uma das fotos. Tente selecioná-la novamente.');
+        }
+
+        return {
+          uri: optimized.uri,
+          base64: optimized.base64,
+          mimeType: 'image/jpeg',
+          name: asset.fileName || 'Foto do anúncio'
+        };
       }));
 
       setProductImages(old => [...old, ...newImages].slice(0, 8));
@@ -2302,29 +2434,16 @@ async function handleLogoPress() {
     }
   }
 
-  async function openComparisonWhatsApp(offer) {
-    const listingId = offer?.source_id;
-    if (!listingId) {
-      Alert.alert('Contato indisponível', 'Não foi possível identificar o anúncio de origem.');
+  function openComparisonWhatsApp(offer) {
+    const phone = normalizeWhatsApp(offer?.conditions?.whatsapp);
+    if (!phone) {
+      Alert.alert('Contato indisponível', 'Este anunciante ainda não informou um WhatsApp válido.');
       return;
     }
-    try {
-      const { data, error } = await supabase.rpc(
-        'get_marketplace_listing_whatsapp',
-        { p_listing_id: listingId }
-      );
-      if (error) throw error;
-      const phone = normalizeWhatsApp(data || '');
-      if (!phone) {
-        Alert.alert('Contato indisponível', 'Este anunciante não disponibilizou WhatsApp neste anúncio.');
-        return;
-      }
-      const message = encodeURIComponent(`Olá! Encontrei o anúncio de ${offer.productTitle || 'produto'} no Comparador de Preços da MUVORA. Ainda está disponível?`);
-      await Linking.openURL(`https://wa.me/${phone}?text=${message}`);
-    } catch (error) {
-      console.error('Erro ao consultar contato do comparador:', error);
-      Alert.alert('Contato indisponível', 'Não foi possível consultar o WhatsApp deste anúncio. Tente novamente.');
-    }
+    const message = encodeURIComponent(`Olá! Encontrei o anúncio de ${offer.productTitle || 'produto'} no Comparador de Preços da MUVORA. Ainda está disponível?`);
+    Linking.openURL(`https://wa.me/${phone}?text=${message}`).catch(() => {
+      Alert.alert('Não foi possível abrir o WhatsApp', 'Tente novamente ou use o contato do anúncio.');
+    });
   }
 
   async function publishDemo() {
@@ -2469,6 +2588,7 @@ async function handleLogoPress() {
           .from('muvora-listing-images')
           .upload(filePath, imageBytes.buffer, {
             contentType: mimeExtension[mimeType] ? mimeType : 'image/jpeg',
+            cacheControl: '31536000',
             upsert: false
           });
 
@@ -2716,23 +2836,13 @@ async function handleLogoPress() {
     }
 
     const listingId = String(product.id);
-    const startsAt = new Date();
-    const endsAt = new Date(startsAt.getTime() + plan.days * 24 * 60 * 60 * 1000);
+    // Pequena tolerância para diferenças de relógio entre o aparelho e o servidor.
+    const startsAt = new Date(Date.now() - 5 * 60 * 1000);
+    const endsAt = new Date(Date.now() + plan.days * 24 * 60 * 60 * 1000);
+    const amount = Number(String(plan.price).replace('R$', '').replace(/\./g, '').replace(',', '.').trim());
 
-    // Ativa primeiro no estado local: o teste não depende do banco nem de pagamento.
-    setPremiumListingIds(old => Array.from(new Set([...old, listingId])));
-    setProducts(old => old.map(item => String(item.id) === listingId
-      ? { ...item, promotionPlan: plan.name, promotionEndsAt: endsAt.toISOString(), isPremium: true }
-      : item
-    ));
-    setPromotionListing(null);
-    setPage('myAds');
-
-    // Tenta persistir a promoção demonstrativa. Se a tabela ainda não estiver pronta,
-    // o destaque continua funcionando nesta sessão sem bloquear o usuário.
     try {
-      const amount = Number(String(plan.price).replace('R$', '').replace(/\\./g, '').replace(',', '.').trim());
-      const { error } = await supabase.from('marketplace_promotions').insert({
+      const { data, error } = await supabase.from('marketplace_promotions').insert({
         listing_id: product.id,
         owner_id: authUser.id,
         plan_name: plan.name,
@@ -2742,26 +2852,41 @@ async function handleLogoPress() {
         is_demo: true,
         starts_at: startsAt.toISOString(),
         ends_at: endsAt.toISOString()
-      });
+      }).select('id').single();
+
       if (error) throw error;
+      if (!data?.id) throw new Error('O banco não confirmou o registro do impulsionamento.');
+
+      // Só ativa no aparelho depois que o banco confirmar a gravação.
+      setPremiumListingIds(old => Array.from(new Set([...old, listingId])));
+      setProducts(old => old.map(item => String(item.id) === listingId
+        ? { ...item, promotionPlan: plan.name, promotionEndsAt: endsAt.toISOString(), isPremium: true }
+        : item
+      ));
+      setPromotionListing(null);
+      setPage('myAds');
+
+      setTimeout(() => {
+        if (Date.now() >= endsAt.getTime()) {
+          setPremiumListingIds(old => old.filter(id => String(id) !== listingId));
+          setProducts(old => old.map(item => String(item.id) === listingId
+            ? { ...item, isPremium: false }
+            : item
+          ));
+        }
+      }, Math.max(0, endsAt.getTime() - Date.now()));
+
+      const message = 'Impulsionamento de TESTE ativado! Seu anúncio ficará em destaque por ' +
+        plan.days + ' dias. Nenhuma cobrança foi realizada.';
+      if (Platform.OS === 'web') globalThis.alert?.(message);
+      else Alert.alert('Destaque ativado!', message);
     } catch (error) {
-      console.warn('[MUVORA] Promoção mantida apenas nesta sessão de teste:', error?.message);
+      console.error('[MUVORA] Falha ao salvar impulsionamento:', error);
+      const detail = error?.message || 'Não foi possível confirmar a gravação no banco.';
+      const message = 'Não foi possível ativar o destaque. Nenhuma alteração foi confirmada. Detalhe: ' + detail;
+      if (Platform.OS === 'web') globalThis.alert?.(message);
+      else Alert.alert('Erro ao impulsionar', message);
     }
-
-    setTimeout(() => {
-      if (Date.now() >= endsAt.getTime()) {
-        setPremiumListingIds(old => old.filter(id => String(id) !== listingId));
-        setProducts(old => old.map(item => String(item.id) === listingId
-          ? { ...item, isPremium: false }
-          : item
-        ));
-      }
-    }, plan.days * 24 * 60 * 60 * 1000);
-
-    const message = 'Impulsionamento de TESTE ativado! Seu anúncio ficará em destaque por ' +
-      plan.days + ' dias. Nenhuma cobrança foi realizada.';
-    if (Platform.OS === 'web') globalThis.alert?.(message);
-    else Alert.alert('Destaque ativado!', message);
   }
 
   async function registerDemoOrder() {
@@ -2979,7 +3104,7 @@ async function handleLogoPress() {
           <Image
             source={{ uri: product.images[0].uri }}
             style={styles.productCardImage}
-            resizeMode="cover"
+            resizeMode="contain"
           />
         ) : (
           <View style={styles.productIconBox}>
@@ -3729,12 +3854,31 @@ async function handleLogoPress() {
 
         <Text style={styles.sectionTitle}>Anúncios disponíveis</Text>
         <Text style={styles.subtitle}>
-          {filtered.length} anúncio(s) encontrado(s)
+          {filtered.length} anúncio(s) carregado(s) nesta busca
         </Text>
 
         {filtered.length === 0
-          ? <Text style={styles.empty}>Nenhum anúncio encontrado nesta categoria.</Text>
+          ? <Text style={styles.empty}>
+              {marketplaceLoading ? 'Carregando anúncios...' : 'Nenhum anúncio encontrado entre os anúncios carregados.'}
+            </Text>
           : filtered.map(productCard)}
+
+        {marketplaceHasMore && (
+          <Pressable
+            style={[styles.secondaryButton, { borderColor: C.green, marginTop: 8 }]}
+            disabled={marketplaceLoading}
+            onPress={() => loadMarketplacePage(false)}
+          >
+            <Text style={[styles.secondaryButtonText, { color: C.green }]}>
+              {marketplaceLoading ? 'Carregando...' : 'Carregar mais anúncios'}
+            </Text>
+          </Pressable>
+        )}
+        {!marketplaceHasMore && filtered.length > 0 && (
+          <Text style={[styles.subtitle, { textAlign: 'center', marginTop: 8 }]}>
+            Você chegou ao fim dos anúncios disponíveis.
+          </Text>
+        )}
       </>
     );
   }
@@ -4000,28 +4144,39 @@ async function handleLogoPress() {
           selectedProduct.category
         )}
 
-        <View style={styles.detailBox}>
+        <View style={styles.productDetailBox}>
           {images.length > 0 ? (
             <View style={styles.productGallery}>
-              <ScrollView
-                horizontal
-                nestedScrollEnabled
-                directionalLockEnabled
-                scrollEnabled
-                showsHorizontalScrollIndicator
-                style={styles.productGalleryScroll}
-                contentContainerStyle={styles.productGalleryContent}
-                decelerationRate="fast"
-              >
-                {images.map((img, index) => (
+              {images.length === 1 ? (
+                <View style={styles.productSingleImageWrap}>
                   <Image
-                    key={index}
-                    source={{ uri: typeof img === 'string' ? img : img.uri }}
-                    style={styles.productDetailImage}
+                    source={{ uri: typeof images[0] === 'string' ? images[0] : images[0].uri }}
+                    style={styles.productSingleImage}
                     resizeMode="cover"
                   />
-                ))}
-              </ScrollView>
+                </View>
+              ) : (
+                <ScrollView
+                  horizontal
+                  nestedScrollEnabled
+                  directionalLockEnabled
+                  scrollEnabled
+                  showsHorizontalScrollIndicator
+                  style={styles.productGalleryScroll}
+                  contentContainerStyle={styles.productGalleryContent}
+                  decelerationRate="fast"
+                >
+                  {images.map((img, index) => (
+                    <View key={index} style={styles.productDetailImageWrap}>
+                      <Image
+                        source={{ uri: typeof img === 'string' ? img : img.uri }}
+                        style={styles.productDetailImage}
+                        resizeMode="cover"
+                      />
+                    </View>
+                  ))}
+                </ScrollView>
+              )}
               {images.length > 1 ? (
                 <Text style={styles.galleryHint}>← Deslize para os lados para ver todas as fotos →</Text>
               ) : null}
@@ -4217,7 +4372,7 @@ async function handleLogoPress() {
           >
             {productImages.map((img, index) => (
               <View style={styles.productImagePreview} key={index}>
-                <Image source={{ uri: img.uri }} style={styles.productPreviewImage} />
+                <Image source={{ uri: img.uri }} style={styles.productPreviewImage} resizeMode="contain" />
                 <Pressable
                   style={styles.removePhoto}
                   onPress={() => removeProductImage(index)}
@@ -5404,7 +5559,7 @@ async function handleLogoPress() {
         {myMarketplaceListings.length === 0 ? <Text style={styles.empty}>Você ainda não publicou anúncios nesta conta.</Text> : myMarketplaceListings.map(product => (
           <View style={styles.myAdCard} key={String(product.id)}>
             <View style={styles.myAdTop}>
-              {product.images?.[0]?.uri ? <Image source={{ uri: product.images[0].uri }} style={styles.productCardImage} /> : <Text style={styles.adIconSmall}>{product.icon || '📦'}</Text>}
+              {product.images?.[0]?.uri ? <Image source={{ uri: product.images[0].uri }} style={styles.productCardImage} resizeMode="contain" /> : <Text style={styles.adIconSmall}>{product.icon || '📦'}</Text>}
               <View style={{ flex: 1 }}>
                 <Text style={styles.groupName}>{product.title}</Text>
                 <Text style={styles.groupDescription}>{product.category} · {product.subcategory || 'Anúncio'}</Text>
@@ -5978,8 +6133,20 @@ async function handleLogoPress() {
     try {
       setAuthLoading(true);
       setAuthFeedback(null);
-      const { error } = await supabase.auth.updateUser({ password: authNewPassword });
+      const { data: updatedData, error } = await supabase.auth.updateUser({ password: authNewPassword });
       if (error) throw error;
+      if (!updatedData?.user?.id) throw new Error('O servidor não confirmou a atualização da senha. Tente novamente.');
+      const { data: verifiedData, error: verifyError } = await supabase.auth.getUser();
+      if (verifyError || verifiedData?.user?.id !== updatedData.user.id) {
+        throw new Error('Não foi possível confirmar a nova senha. O acesso continuará bloqueado.');
+      }
+      setAuthUser(updatedData.user);
+      await AsyncStorage.setItem(PASSWORD_RECOVERY_STORAGE_KEY, 'completed').catch(error =>
+        console.log('Não foi possível marcar a recuperação como concluída:', error?.message)
+      );
+      await AsyncStorage.removeItem(PASSWORD_RECOVERY_STORAGE_KEY).catch(error =>
+        console.log('Não foi possível limpar o estado da recuperação:', error?.message)
+      );
       setAuthNewPassword('');
       setAuthConfirmPassword('');
       passwordRecoveryPending.current = false;
@@ -6002,22 +6169,47 @@ async function handleLogoPress() {
 
   async function cancelPasswordRecoveryAutomatically() {
     if (!passwordRecoveryPending.current || passwordRecoveryCompleted.current) return;
-    passwordRecoveryPending.current = false;
+
+    setAuthLoading(true);
     try {
-      // Revoga a sessão temporária criada pelo link; não concede acesso à conta.
-      await supabase.auth.signOut({ scope: 'local' });
-    } catch (error) {
-      console.log('Encerramento da recuperação abandonada:', error?.message);
-    } finally {
+      // O acesso só é liberado depois que a sessão temporária for realmente encerrada.
+      const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' });
+      if (signOutError) throw signOutError;
+
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (sessionData?.session) {
+        throw new Error('A sessão temporária ainda está ativa. Tente sair novamente.');
+      }
+
+      await AsyncStorage.setItem(PASSWORD_RECOVERY_STORAGE_KEY, 'completed');
+      await AsyncStorage.removeItem(PASSWORD_RECOVERY_STORAGE_KEY);
+      passwordRecoveryPending.current = false;
+      passwordRecoveryCompleted.current = false;
+      setAuthUser(null);
       setAuthNewPassword('');
       setAuthConfirmPassword('');
       setAuthFeedback(null);
       setPatternLocked(false);
+      setAuthPassword('');
       setAuthMode('login');
       setPage('login');
+
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.history.replaceState({}, document.title, window.location.pathname);
       }
+    } catch (error) {
+      // Falha fechada: mantém a recuperação pendente e não libera a área autenticada.
+      passwordRecoveryPending.current = true;
+      setPage('resetPassword');
+      setAuthFeedback({
+        type: 'error',
+        title: 'Não foi possível cancelar a recuperação',
+        message: 'A sessão temporária não foi encerrada. Por segurança, o acesso continua bloqueado. Tente voltar novamente.'
+      });
+      console.log('Encerramento da recuperação abandonada:', error?.message);
+    } finally {
+      setAuthLoading(false);
     }
   }
 
@@ -6047,7 +6239,7 @@ async function handleLogoPress() {
             </View>
           )}
 
-          {authFeedback?.type === 'success' && authFeedback?.title === 'Senha alterada com sucesso!' ? (
+          {passwordRecoveryCompleted.current === true && authFeedback?.type === 'success' && authFeedback?.title === 'Senha alterada com sucesso!' ? (
             <Pressable style={styles.primaryButton} onPress={() => { setAuthFeedback(null); setPage('home'); setActiveTab('Início'); }}>
               <Text style={styles.primaryButtonText}>CONTINUAR PARA A MUVORA</Text>
             </Pressable>
@@ -7150,6 +7342,15 @@ async function handleLogoPress() {
     );
   }
 
+  // A recuperação de senha é uma sessão temporária: mostrar a tela de redefinição
+  // mesmo sem authUser, pois essa sessão nunca deve liberar a área autenticada.
+  if (page === 'resetPassword' && passwordRecoveryPending.current) {
+    return renderAccountPasswordReset();
+  }
+
+  // LINK PÚBLICO DE AGENDAMENTO: cliente acessa sem login/cadastro e sem o menu interno.
+  if (publicBookingSlug) return <BusinessBooking slug={publicBookingSlug} />;
+
   // TELA DE ENTRADA RÁPIDA — BIOMETRIA, PADRÃO OU SENHA
   if (authUser && patternLocked && !publicBookingSlug) {
     return (
@@ -7249,6 +7450,12 @@ console.log('CARREGAMENTO:', authLoading);
             style={{ backgroundColor: C.card, color: C.white, padding: 16, borderRadius: 12, marginBottom: 18 }}
           />
 
+          <AuthCaptcha
+            key={captchaKey}
+            siteKey="a0eea978-17ba-4f80-bb94-8a681a9a65cc"
+            onToken={(token, markUsed) => { setCaptchaToken(token); setCaptchaMarkUsed(() => markUsed || null); }}
+          />
+
           <Pressable
             onPress={handleGoogleLogin}
             disabled={authLoading}
@@ -7259,7 +7466,8 @@ console.log('CARREGAMENTO:', authLoading);
 
           <Pressable
             onPress={authMode === 'register' ? handleRegister : handleLogin}
-            style={{ backgroundColor: C.green, padding: 17, borderRadius: 12, alignItems: 'center' }}
+            disabled={authLoading || !captchaToken}
+            style={{ backgroundColor: C.green, padding: 17, borderRadius: 12, alignItems: 'center', opacity: authLoading || !captchaToken ? 0.55 : 1 }}
           >
             <Text style={{ color: '#101820', fontWeight: 'bold', fontSize: 16 }}>
               {authMode === 'register' ? 'CRIAR CONTA' : 'ENTRAR'}
@@ -7277,7 +7485,7 @@ console.log('CARREGAMENTO:', authLoading);
 
           {authMode === 'login' && (
             <>
-              <Pressable onPress={handlePasswordRecovery} disabled={authLoading} style={{ padding: 16, alignItems: 'center', opacity: authLoading ? 0.6 : 1 }}>
+              <Pressable onPress={handlePasswordRecovery} disabled={authLoading || !captchaToken} style={{ padding: 16, alignItems: 'center', opacity: authLoading || !captchaToken ? 0.6 : 1 }}>
                 <Text style={{ color: C.green }}>{authLoading ? 'Enviando...' : 'Esqueci minha senha'}</Text>
               </Pressable>
               {authFeedback && (
@@ -7299,7 +7507,7 @@ console.log('CARREGAMENTO:', authLoading);
           )}
 
           <Pressable
-            onPress={() => setAuthMode(authMode === 'login' ? 'register' : 'login')}
+            onPress={() => { setAuthMode(authMode === 'login' ? 'register' : 'login'); setCaptchaToken(null); setCaptchaKey(key => key + 1); }}
             style={{ padding: 14, alignItems: 'center' }}
           >
             <Text style={{ color: C.white }}>
@@ -7579,23 +7787,43 @@ const styles = StyleSheet.create({
   },
 
   detailBox: {
+    width: '100%', alignSelf: 'stretch',
     backgroundColor: C.card, borderRadius: 18,
     padding: 22, alignItems: 'center', marginBottom: 15
   },
+  productDetailBox: {
+    alignSelf: 'stretch', width: 'auto',
+    backgroundColor: C.card, borderRadius: 18,
+    padding: 16, alignItems: 'center', marginBottom: 15,
+    overflow: 'hidden'
+  },
   detailIcon: { fontSize: 75, marginBottom: 15 },
   productGallery: {
-    width: '100%', alignSelf: 'stretch', marginBottom: 12
+    width: 'auto', alignSelf: 'stretch', marginBottom: 12,
+    alignItems: 'stretch', justifyContent: 'center', minWidth: 0
+  },
+  productSingleImageWrap: {
+    width: 'auto', alignSelf: 'stretch', minWidth: 0,
+    alignItems: 'stretch', justifyContent: 'center'
+  },
+  productSingleImage: {
+    width: '100%', height: 250, borderRadius: 12,
+    backgroundColor: '#101820'
   },
   productGalleryScroll: {
-    width: '100%', height: 178, flexGrow: 0
+    width: 'auto', alignSelf: 'stretch', height: 198, flexGrow: 0
   },
   productGalleryContent: {
-    alignItems: 'center', paddingHorizontal: 2
+    alignItems: 'stretch', justifyContent: 'center',
+    flexGrow: 1, paddingHorizontal: 0
+  },
+  productDetailImageWrap: {
+    width: '100%', minWidth: '100%', height: 198, flexShrink: 0,
+    alignItems: 'stretch', justifyContent: 'center'
   },
   productDetailImage: {
-    width: 220, height: 165,
-    borderRadius: 12, marginRight: 10,
-    backgroundColor: '#101820'
+    width: '100%', height: 185,
+    borderRadius: 12, backgroundColor: '#101820'
   },
   galleryHint: {
     color: C.muted, fontSize: 10,
@@ -8048,3 +8276,5 @@ const styles = StyleSheet.create({
 });
 
 // OTA: fluxo de recuperação só abre para type=recovery.
+
+// OTA sync trigger: use the approved Web Teste source without functional changes.
