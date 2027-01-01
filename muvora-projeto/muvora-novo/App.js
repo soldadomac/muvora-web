@@ -1198,6 +1198,13 @@ async function handleLogout() {
   const [statusBanco, setStatusBanco] = useState('Verificando conexão...');
   const [businessLogoBusy, setBusinessLogoBusy] = useState(false);
   const [page, setPage] = useState('home');
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminAuthorized, setAdminAuthorized] = useState(false);
+  const [adminError, setAdminError] = useState('');
+  const [adminMetrics, setAdminMetrics] = useState({});
+  const [adminFinancial, setAdminFinancial] = useState([]);
+  const [adminOperations, setAdminOperations] = useState({});
+  const [adminLastUpdated, setAdminLastUpdated] = useState(null);
 
   // Se a pessoa abandonar a tela de redefinição sem salvar a senha,
   // cancelar automaticamente a sessão temporária de recuperação.
@@ -2209,6 +2216,11 @@ async function handleLogoPress() {
         return;
       }
 
+      const adminReady = await loadAdminDashboard();
+      if (!adminReady) {
+        Alert.alert('Painel administrativo', 'Não foi possível carregar os dados administrativos. Verifique sua conexão e tente novamente.');
+        return;
+      }
       setPage('admin');
       setSelectedGroup(null);
       setSelectedProduct(null);
@@ -5824,147 +5836,150 @@ async function handleLogoPress() {
     );
   }
 
-  function renderAdmin() {
-    const totalAds = ads.length;
-    const pendingAds = ads.filter(ad =>
-      ad.status === 'Demonstrativo' ||
-      ad.status === 'Rascunho demonstrativo' ||
-      ad.status === 'Pendente' ||
-      ad.status === 'Aguardando pagamento e integração'
-    ).length;
-    const approvedAds = ads.filter(ad => ad.status === 'Aprovado (local)').length;
-    const rejectedAds = ads.filter(ad =>
-      ad.status === 'Reprovado (local)' ||
-      ad.status === 'Suspenso (local)'
-    ).length;
+  async function loadAdminDashboard() {
+    setAdminLoading(true);
+    setAdminError('');
+    try {
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (userError) throw userError;
+      if (!userData?.user?.id) throw new Error('Sua sessão expirou. Entre novamente.');
+      const { data: isAdmin, error: accessError } = await supabase.rpc('muvora_is_admin');
+      if (accessError) throw accessError;
+      if (isAdmin !== true) {
+        setAdminAuthorized(false);
+        setPage('home');
+        throw new Error('Acesso administrativo não autorizado para esta conta.');
+      }
+      const [metricsResult, financeResult, operationsResult] = await Promise.all([
+        supabase.rpc('muvora_admin_dashboard_metrics'),
+        supabase.rpc('muvora_admin_financial_overview'),
+        supabase.rpc('muvora_admin_operations_overview')
+      ]);
+      if (metricsResult.error) throw metricsResult.error;
+      if (financeResult.error) throw financeResult.error;
+      if (operationsResult.error) throw operationsResult.error;
+      const toMetricMap = rows => Object.fromEntries(
+        (Array.isArray(rows) ? rows : []).map(item => [item.metric, Number(item.value || 0)])
+      );
+      setAdminMetrics(toMetricMap(metricsResult.data));
+      setAdminFinancial(Array.isArray(financeResult.data) ? financeResult.data : []);
+      setAdminOperations(toMetricMap(operationsResult.data));
+      setAdminAuthorized(true);
+      setAdminLastUpdated(new Date());
+      return true;
+    } catch (error) {
+      console.log('Erro ao carregar Central do CEO:', error?.message);
+      setAdminError(error?.message || 'Não foi possível carregar os dados.');
+      return false;
+    } finally {
+      setAdminLoading(false);
+    }
+  }
 
+  function formatAdminCurrency(value, currency = 'BRL') {
+    const safeCurrency = /^[A-Z]{3}$/.test(String(currency || '')) ? currency : 'BRL';
+    return Number(value || 0).toLocaleString('pt-BR', {
+      style: 'currency', currency: safeCurrency, maximumFractionDigits: 2
+    });
+  }
+
+  function adminMetricCard(icon, label, value, hint) {
+    return (
+      <View style={styles.adminStat} key={label}>
+        <Text style={styles.adminMenuIcon}>{icon}</Text>
+        <Text style={styles.adminNumber}>{typeof value === 'string' ? value : Number(value || 0).toLocaleString('pt-BR')}</Text>
+        <Text style={styles.adminLabel}>{label}</Text>
+        {!!hint && <Text style={styles.groupDescription}>{hint}</Text>}
+      </View>
+    );
+  }
+
+  function renderAdmin() {
+    const financialTotal = adminFinancial.reduce((sum, row) => sum + Number(row.total_paid || 0), 0);
+    const paidCount = adminFinancial.reduce((sum, row) => sum + Number(row.paid_transactions || 0), 0);
+    const pendingPayments = adminFinancial.reduce((sum, row) => sum + Number(row.pending_transactions || 0), 0);
+    const currency = adminFinancial[0]?.currency || 'BRL';
     return (
       <>
-        {header('Painel Administrativo', 'Central de controle MUVORA')}
-
+        {header('Central de Controle', 'Painel administrativo exclusivo do CEO')}
         <View style={styles.adminWarning}>
-          <Text style={styles.adminWarningTitle}>⚠️ Modo administrativo temporário</Text>
-          <Text style={styles.noticeText}>
-            Painel sem login. As alterações são locais e não são gravadas
-            no Supabase. Não use esta versão para administrar dados reais.
-          </Text>
+          <Text style={styles.adminWarningTitle}>🔐 Acesso administrativo validado</Text>
+          <Text style={styles.noticeText}>Indicadores carregados diretamente do banco de dados MUVORA e protegidos por autorização administrativa.</Text>
         </View>
-
-        <Text style={styles.sectionTitle}>Visão geral</Text>
-
+        <View style={styles.adminActions}>
+          <Pressable style={styles.primaryButton} onPress={loadAdminDashboard} disabled={adminLoading}>
+            <Text style={styles.primaryButtonText}>{adminLoading ? 'Atualizando...' : '↻ Atualizar indicadores'}</Text>
+          </Pressable>
+          <Pressable style={styles.secondaryButton} onPress={goHome}>
+            <Text style={styles.secondaryButtonText}>Voltar à MUVORA</Text>
+          </Pressable>
+        </View>
+        {!!adminLastUpdated && <Text style={styles.noticeText}>Última atualização: {adminLastUpdated.toLocaleString('pt-BR')}</Text>}
+        {!!adminError && (
+          <View style={styles.adminWarning}>
+            <Text style={styles.adminWarningTitle}>Não foi possível atualizar</Text>
+            <Text style={styles.noticeText}>{adminError}</Text>
+          </View>
+        )}
+        <Text style={styles.sectionTitle}>Visão geral da plataforma</Text>
         <View style={styles.adminGrid}>
-          <View style={styles.adminStat}>
-            <Text style={styles.adminNumber}>{totalAds}</Text>
-            <Text style={styles.adminLabel}>Campanhas</Text>
-          </View>
-          <View style={styles.adminStat}>
-            <Text style={styles.adminNumber}>{pendingAds}</Text>
-            <Text style={styles.adminLabel}>Pendentes</Text>
-          </View>
-          <View style={styles.adminStat}>
-            <Text style={styles.adminNumber}>{approvedAds}</Text>
-            <Text style={styles.adminLabel}>Aprovadas localmente</Text>
-          </View>
-          <View style={styles.adminStat}>
-            <Text style={styles.adminNumber}>{rejectedAds}</Text>
-            <Text style={styles.adminLabel}>Reprovadas/suspensas</Text>
-          </View>
+          {adminMetricCard('👥', 'Usuários cadastrados', adminMetrics.usuarios_total)}
+          {adminMetricCard('🏪', 'Lojas e empresas', adminMetrics.lojas_total)}
+          {adminMetricCard('🛍️', 'Anúncios publicados', adminMetrics.anuncios_total)}
+          {adminMetricCard('🟢', 'Anúncios ativos', adminMetrics.anuncios_ativos)}
+          {adminMetricCard('⏳', 'Anúncios pendentes', adminMetrics.anuncios_pendentes)}
+          {adminMetricCard('📢', 'Campanhas de anúncios', adminMetrics.campanhas_total)}
+          {adminMetricCard('🚀', 'Campanhas ativas', adminMetrics.campanhas_ativas)}
+          {adminMetricCard('🕓', 'Campanhas pendentes', adminMetrics.campanhas_pendentes)}
+          {adminMetricCard('📄', 'Assinaturas', adminMetrics.assinaturas_total)}
+          {adminMetricCard('✅', 'Assinaturas ativas', adminMetrics.assinaturas_ativas)}
+          {adminMetricCard('🎫', 'Chamados de suporte', adminMetrics.chamados_total)}
+          {adminMetricCard('📬', 'Chamados abertos', adminMetrics.chamados_abertos)}
+          {adminMetricCard('🚩', 'Denúncias recebidas', adminMetrics.denuncias_total)}
+          {adminMetricCard('⚠️', 'Denúncias pendentes', adminMetrics.denuncias_pendentes)}
         </View>
-
-        <Text style={styles.sectionTitle}>MUVORA Pay — demonstração</Text>
-
+        <Text style={styles.sectionTitle}>Financeiro — dados do banco</Text>
         <View style={styles.adminGrid}>
-          <View style={styles.adminStat}>
-            <Text style={styles.adminNumber}>{purchases.length}</Text>
-            <Text style={styles.adminLabel}>Pedidos demonstrativos</Text>
-          </View>
-          <View style={styles.adminStat}>
-            <Text style={styles.adminNumber}>R$ 0,00</Text>
-            <Text style={styles.adminLabel}>Receita real recebida</Text>
-          </View>
+          {adminMetricCard('💳', 'Transações registradas', adminFinancial.reduce((n, row) => n + Number(row.total_transactions || 0), 0))}
+          {adminMetricCard('✔️', 'Pagamentos confirmados', paidCount)}
+          {adminMetricCard('⌛', 'Pagamentos pendentes', pendingPayments)}
+          {adminMetricCard('💰', 'Total efetivamente pago', formatAdminCurrency(financialTotal, currency))}
         </View>
-
-        <Text style={styles.noticeText}>
-          Receita real: R$ 0,00. Integração de pagamento pendente.
-          Os pedidos registrados nesta versão não são cobranças.
-        </Text>
-
-        <Pressable style={styles.primaryButton} onPress={() => setPage('paymentHistory')}>
-          <Text style={styles.primaryButtonText}>Ver pedidos MUVORA Pay</Text>
-        </Pressable>
-
-        <Pressable style={styles.secondaryButton} onPress={() => setPage('subscriptions')}>
-          <Text style={styles.secondaryButtonText}>Gerenciar planos de assinatura</Text>
-        </Pressable>
-
-        <Text style={styles.sectionTitle}>Gerenciamento da plataforma</Text>
-
-        {[
-          { icon: '🛍️', title: 'Marketplace', description: `${products.length} anúncios cadastrados localmente` },
-          { icon: '🏠', title: 'Imóveis', description: `${products.filter(p => p.category === 'Imóveis').length} imóveis cadastrados localmente` },
-          { icon: '📢', title: 'MUVORA ADS', description: `${ads.length} campanhas cadastradas localmente` },
-          { icon: '🏪', title: 'Lojas e empresas', description: 'Gerenciamento em desenvolvimento' },
-          { icon: '👥', title: 'Usuários', description: 'Cadastro em desenvolvimento' },
-          { icon: '💰', title: 'Pagamentos', description: 'Gateway ainda não integrado' },
-          { icon: '📊', title: 'Relatórios', description: 'Estatísticas reais ainda não conectadas' }
-        ].map(item => (
-          <View style={styles.adminMenuCard} key={item.title}>
-            <Text style={styles.adminMenuIcon}>{item.icon}</Text>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.groupName}>{item.title}</Text>
-              <Text style={styles.groupDescription}>{item.description}</Text>
-            </View>
+        {adminFinancial.length ? adminFinancial.map((row, index) => (
+          <View style={styles.adminAdCard} key={row.currency || index}>
+            <Text style={styles.groupName}>Resumo em {row.currency || 'BRL'}</Text>
+            <Text style={styles.orderInfo}>Receita de campanhas: {formatAdminCurrency(row.ads_revenue, row.currency)}</Text>
+            <Text style={styles.orderInfo}>Receita de assinaturas: {formatAdminCurrency(row.subscriptions_revenue, row.currency)}</Text>
+            <Text style={styles.orderInfo}>Outras receitas: {formatAdminCurrency(row.other_revenue, row.currency)}</Text>
+            <Text style={styles.orderInfo}>Falhas/rejeições: {Number(row.failed_transactions || 0).toLocaleString('pt-BR')}</Text>
+            <Text style={styles.orderInfo}>Canceladas: {Number(row.cancelled_transactions || 0).toLocaleString('pt-BR')}</Text>
           </View>
-        ))}
-
-        <Text style={styles.sectionTitle}>Gerenciar campanhas MUVORA ADS</Text>
-
-        {ads.map(ad => (
-          <View style={styles.adminAdCard} key={ad.id}>
-            <View style={styles.myAdTop}>
-              <Text style={styles.adIconSmall}>{ad.icon}</Text>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.groupName}>{ad.title}</Text>
-                <Text style={styles.groupDescription}>
-                  {ad.advertiser} · {ad.format}
-                </Text>
-              </View>
-            </View>
-
-            {renderAdMedia(ad, true)}
-
-            <Text style={styles.myAdPlan}>Plano: {ad.plan || 'Não informado'}</Text>
-            <Text style={styles.myAdStatus}>Situação: {ad.status}</Text>
-
-            <View style={styles.adminActions}>
-              <Pressable
-                style={styles.adminApprove}
-                onPress={() => updateAdStatus(ad.id, 'Aprovado (local)')}
-              >
-                <Text style={styles.adminActionText}>Aprovar localmente</Text>
-              </Pressable>
-              <Pressable
-                style={styles.adminReject}
-                onPress={() => updateAdStatus(ad.id, 'Reprovado (local)')}
-              >
-                <Text style={styles.adminActionText}>Reprovar</Text>
-              </Pressable>
-              <Pressable
-                style={styles.adminSuspend}
-                onPress={() => updateAdStatus(ad.id, 'Suspenso (local)')}
-              >
-                <Text style={styles.adminActionText}>Suspender</Text>
-              </Pressable>
-            </View>
-          </View>
-        ))}
-
-        <Pressable style={styles.secondaryButton} onPress={goHome}>
-          <Text style={styles.secondaryButtonText}>Voltar para a MUVORA</Text>
-        </Pressable>
+        )) : <Text style={styles.noticeText}>Ainda não há transações para apresentar no resumo financeiro.</Text>}
+        <Text style={styles.noticeText}>Somente transações marcadas como pagas entram na receita recebida. Pedidos demonstrativos e pagamentos pendentes não são contabilizados como receita.</Text>
+        <Text style={styles.sectionTitle}>Operações dos módulos</Text>
+        <View style={styles.adminGrid}>
+          {adminMetricCard('🛵', 'Pedidos de delivery', adminOperations.delivery_pedidos_total)}
+          {adminMetricCard('⏳', 'Delivery pendente', adminOperations.delivery_pedidos_pendentes)}
+          {adminMetricCard('📦', 'Delivery concluído', adminOperations.delivery_pedidos_concluidos)}
+          {adminMetricCard('✈️', 'Reservas de viagens', adminOperations.viagens_reservas_total)}
+          {adminMetricCard('⌛', 'Reservas pendentes', adminOperations.viagens_reservas_pendentes)}
+          {adminMetricCard('🟢', 'Reservas confirmadas', adminOperations.viagens_reservas_confirmadas)}
+          {adminMetricCard('📰', 'Publicações na comunidade', adminOperations.comunidade_publicacoes_total)}
+          {adminMetricCard('💬', 'Comentários', adminOperations.comunidade_comentarios_total)}
+          {adminMetricCard('❤️', 'Curtidas', adminOperations.comunidade_curtidas_total)}
+        </View>
+        <Text style={styles.sectionTitle}>Status dos dados</Text>
+        <View style={styles.adminAdCard}>
+          <Text style={styles.groupName}>Conexão administrativa</Text>
+          <Text style={styles.orderInfo}>Autorização: {adminAuthorized ? 'Validada' : 'Não validada'}</Text>
+          <Text style={styles.orderInfo}>Origem dos indicadores: Supabase</Text>
+          <Text style={styles.orderInfo}>Atualização: manual pelo botão acima</Text>
+          <Text style={styles.orderInfo}>Gerenciamento de alterações: será habilitado por módulo após validação individual.</Text>
+        </View>
       </>
     );
   }
+
 
   function renderFavorites() {
     const saved = products.filter(p => favorites.includes(p.id));
