@@ -2539,12 +2539,12 @@ async function handleLogoPress() {
       if (editingListing?.id) {
         const { data, error } = await supabase.from('marketplace_listings')
           .update(listingPayload).eq('id', editingListing.id).eq('user_id', authUser.id)
-          .select().single();
+          .select('id,user_id').single();
         if (error) throw error;
         savedListing = data;
       } else {
         const { data, error } = await supabase.from('marketplace_listings')
-          .insert({ ...listingPayload, user_id: authUser.id }).select().single();
+          .insert({ ...listingPayload, user_id: authUser.id }).select('id,user_id').single();
         if (error) throw error;
         savedListing = data;
       }
@@ -2565,7 +2565,19 @@ async function handleLogoPress() {
           longitude: newProduct.coordinates?.longitude ?? newProduct.coordinates?.lng ?? null,
           updated_at: new Date().toISOString()
         }, { onConflict: 'listing_id' });
-      if (privateSaveError) throw privateSaveError;
+      if (privateSaveError) {
+        if (!editingListing?.id) {
+          const { error: rollbackError } = await supabase
+            .from('marketplace_listings')
+            .delete()
+            .eq('id', savedListing.id)
+            .eq('user_id', authUser.id);
+          if (rollbackError) {
+            console.error('Falha ao desfazer anúncio sem dados privados:', rollbackError);
+          }
+        }
+        throw privateSaveError;
+      }
 
       // Sincroniza o anúncio com o Comparador. A identidade é estrita:
       // categoria + subcategoria + título normalizado + condição fica na oferta.
