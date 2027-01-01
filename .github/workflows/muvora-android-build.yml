@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: muvora-android-preview-build
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Gerar APK Android de teste
