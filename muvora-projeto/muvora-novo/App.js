@@ -326,29 +326,8 @@ function getMarketplaceDetailFields(category, subcategory) {
   ];
 }
 
-const initialProducts = [
-  {
-    id: 1, title: 'Smartphone', category: 'Eletrônicos',
-    subcategory: 'Celulares', price: 'R$ 1.200,00',
-    seller: 'Loja Exemplo', type: 'Loja', icon: '📱',
-    description: 'Produto demonstrativo da MUVORA.',
-    images: [], condition: 'Novo', location: 'Porto Velho - RO'
-  },
-  {
-    id: 2, title: 'Sofá de 3 lugares', category: 'Casa e móveis',
-    subcategory: 'Sofás', price: 'R$ 850,00',
-    seller: 'Vendedor Exemplo', type: 'Pessoa física',
-    icon: '🛋️', description: 'Anúncio demonstrativo.',
-    images: [], condition: 'Usado', location: 'Porto Velho - RO'
-  },
-  {
-    id: 3, title: 'Notebook', category: 'Eletrônicos',
-    subcategory: 'Notebooks', price: 'R$ 2.400,00',
-    seller: 'Loja Exemplo', type: 'Loja', icon: '💻',
-    description: 'Produto demonstrativo da MUVORA.',
-    images: [], condition: 'Novo', location: 'Porto Velho - RO'
-  }
-];
+// O Marketplace começa vazio e exibe somente anúncios reais carregados do banco.
+const initialProducts = [];
 
 const initialAds = [
   {
@@ -1453,10 +1432,9 @@ async function handleLogout() {
         const existingIds = new Set(old.map(item => String(item.id)));
         const newItems = savedProducts.filter(item => !existingIds.has(String(item.id)));
         if (reset) {
-          return [
-            ...savedProducts,
-            ...old.filter(item => !incomingIds.has(String(item.id)))
-          ];
+          // Uma nova carga substitui a lista inteira: não preserva dados locais/demo
+          // nem anúncios de uma sessão anterior.
+          return savedProducts;
         }
         return [...old, ...newItems];
       });
