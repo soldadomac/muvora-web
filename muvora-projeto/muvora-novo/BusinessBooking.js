@@ -116,6 +116,7 @@ export default function BusinessBooking({ slug }) {
     }
     if (staff.length && !staffId) {
       setSlots([]);
+      setReservedTimes([]);
       setScheduleException(null);
       setSelectedSlot(null);
       return;
@@ -123,6 +124,7 @@ export default function BusinessBooking({ slug }) {
     let alive = true;
     async function loadSlots() {
       setSlotsLoading(true);
+      setReservedTimes([]);
       setSelectedSlot(null);
       setError('');
       try {
@@ -310,6 +312,7 @@ export default function BusinessBooking({ slug }) {
               } else {
                 setSelectedSlot(null);
                 setSlots([]);
+                setReservedTimes([]);
                 setScheduleException(null);
               }
             }}
