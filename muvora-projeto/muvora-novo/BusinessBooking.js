@@ -63,6 +63,7 @@ export default function BusinessBooking({ slug }) {
   const [serviceId, setServiceId] = useState('');
   const [staffId, setStaffId] = useState('');
   const [slots, setSlots] = useState([]);
+  const [reservedTimes, setReservedTimes] = useState([]);
   const [scheduleException, setScheduleException] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [customerName, setCustomerName] = useState('');
@@ -108,6 +109,7 @@ export default function BusinessBooking({ slug }) {
   useEffect(() => {
     if (!store?.id || store.status !== 'active' || !store.booking_enabled || !serviceId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       setSlots([]);
+      setReservedTimes([]);
       setScheduleException(null);
       setSelectedSlot(null);
       return;
@@ -138,6 +140,11 @@ export default function BusinessBooking({ slug }) {
         if (exceptionError) throw exceptionError;
         const exception = (exceptions || []).find(item => item.staff_id === staffId) ||
           (exceptions || []).find(item => item.staff_id == null) || null;
+        const { data: bookedData, error: bookedError } = await supabase.rpc('get_public_business_booked_times', {
+          p_slug: slug, p_date: date, p_staff_id: staffId || null
+        });
+        if (bookedError) throw bookedError;
+        if (alive) setReservedTimes(bookedData || []);
         if (alive) setScheduleException(exception);
         if (exception?.is_closed) {
           if (alive) setSlots([]);
@@ -200,6 +207,10 @@ export default function BusinessBooking({ slug }) {
       });
       if (bookingError) throw bookingError;
       setAppointmentId(String(data || ''));
+      setReservedTimes(current => [...current, {
+        starts_at: selectedSlot.slot_start,
+        ends_at: selectedSlot.slot_end
+      }].sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at)));
       setSelectedSlot(null);
       setSlots(current => current.filter(item => item.slot_start !== selectedSlot.slot_start));
     } catch (err) {
@@ -290,6 +301,22 @@ export default function BusinessBooking({ slug }) {
               </View>
               <View style={styles.availableBadge}><View style={styles.availableDot} /><Text style={styles.availableBadgeText}>Livre</Text></View>
             </View>
+            {!!reservedTimes.length && !slotsLoading && <View style={styles.reservedCard}>
+              <View style={styles.reservedHeader}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.reservedTitle}>HORÁRIOS RESERVADOS</Text>
+                  <Text style={styles.reservedSubtitle}>Agenda real · sem exibir dados dos clientes</Text>
+                </View>
+                <View style={styles.reservedCount}><Text style={styles.reservedCountText}>{reservedTimes.length}</Text></View>
+              </View>
+              <View style={styles.reservedList}>
+                {reservedTimes.map((item, index) => <View key={item.starts_at + '-' + index} style={styles.reservedItem}>
+                  <Text style={styles.reservedTime}>{formatTime(item.starts_at)}</Text>
+                  <View style={styles.reservedTag}><Text style={styles.reservedTagText}>● Reservado</Text></View>
+                </View>)}
+              </View>
+              <Text style={styles.reservedFootnote}>Esses horários já estão ocupados e não podem ser selecionados.</Text>
+            </View>}
             {slotsLoading ? <View style={styles.center}><ActivityIndicator color={COLORS.green} /><Text style={styles.muted}>Buscando horários...</Text></View> :
               scheduleException?.is_closed ? <View style={styles.closedDayCard}>
                 <Text style={styles.closedDayEyebrow}>ESTABELECIMENTO FECHADO</Text>
@@ -372,6 +399,18 @@ const styles = StyleSheet.create({
   availableDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#69E5D4' },
   availableBadgeText: { color: '#C8FFF5', fontSize: 10, fontWeight: '900' },
   scheduleCard: { backgroundColor: COLORS.card, borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, padding: 14 },
+  reservedCard: { backgroundColor: '#30262B', borderWidth: 1, borderColor: '#80505A', borderRadius: 15, padding: 14, marginBottom: 12 },
+  reservedHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 11 },
+  reservedTitle: { color: '#FFD5DC', fontSize: 12, fontWeight: '900', letterSpacing: 1 },
+  reservedSubtitle: { color: '#C9AEB3', fontSize: 10, marginTop: 3 },
+  reservedCount: { minWidth: 28, height: 28, borderRadius: 14, backgroundColor: '#59353D', alignItems: 'center', justifyContent: 'center' },
+  reservedCountText: { color: '#FFD5DC', fontSize: 12, fontWeight: '900' },
+  reservedList: { gap: 7 },
+  reservedItem: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#3A2C31', borderRadius: 10, paddingVertical: 9, paddingHorizontal: 11 },
+  reservedTime: { color: COLORS.white, fontSize: 15, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  reservedTag: { backgroundColor: '#59353D', paddingVertical: 5, paddingHorizontal: 8, borderRadius: 8 },
+  reservedTagText: { color: '#FFC1CB', fontSize: 10, fontWeight: '900' },
+  reservedFootnote: { color: '#C9AEB3', fontSize: 10, marginTop: 9, lineHeight: 15 },
   timeGroup: { marginBottom: 15, padding: 12, borderRadius: 13, backgroundColor: '#172630', borderWidth: 1, borderColor: '#30434D' },
   timeGroup_morning: { borderLeftWidth: 4, borderLeftColor: '#E7B85C' },
   timeGroup_afternoon: { borderLeftWidth: 4, borderLeftColor: '#16B8A6' },
