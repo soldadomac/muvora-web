@@ -6001,20 +6001,34 @@ async function handleLogoPress() {
       const mimeType = String(photo.mimeType || 'image/jpeg').toLowerCase();
       const extension = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg';
       const imageBytes = base64ToUint8Array(photo.base64);
-      const filePath = `${authUser.id}/avatar-${Date.now()}.${extension}`;
+      const filePath = `${authUser.id}/avatar-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
       const { error: uploadError } = await supabase.storage
         .from('muvora-profile-photos')
-        .upload(filePath, imageBytes.buffer, { contentType: mimeType, upsert: true });
+        .upload(filePath, imageBytes.buffer, { contentType: mimeType, upsert: false });
       if (uploadError) throw uploadError;
       const { data: publicData } = supabase.storage
         .from('muvora-profile-photos').getPublicUrl(filePath);
       const avatarUrl = `${publicData.publicUrl}?v=${Date.now()}`;
+      const previousAvatarUrl = profileData.avatar_url || '';
       const { error: saveError } = await supabase.from('profiles').upsert({
         id: authUser.id, full_name: profileData.full_name || '',
         phone: profileData.phone || '', avatar_url: avatarUrl
       }, { onConflict: 'id' });
-      if (saveError) throw saveError;
+      if (saveError) {
+        await supabase.storage.from('muvora-profile-photos').remove([filePath]).catch(() => {});
+        throw saveError;
+      }
       setProfileData(old => ({ ...old, avatar_url: avatarUrl }));
+      const bucketMarker = '/muvora-profile-photos/';
+      const markerIndex = previousAvatarUrl.indexOf(bucketMarker);
+      if (markerIndex >= 0) {
+        const previousPath = decodeURIComponent(previousAvatarUrl.slice(markerIndex + bucketMarker.length).split('?')[0]);
+        if (previousPath.startsWith(`${authUser.id}/`) && previousPath !== filePath) {
+          const { error: removeError } = await supabase.storage
+            .from('muvora-profile-photos').remove([previousPath]);
+          if (removeError) console.warn('Não foi possível remover a foto de perfil anterior:', removeError.message);
+        }
+      }
       Alert.alert('Foto atualizada', 'Sua foto de perfil foi salva.');
     } catch (error) {
       Alert.alert('Não foi possível atualizar a foto', error?.message || 'Tente novamente.');
