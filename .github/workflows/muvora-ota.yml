@@ -7,6 +7,7 @@ on:
       - teste-muvora-negocios
     paths:
       - "muvora-projeto/muvora-novo/App.js"
+      - "muvora-projeto/muvora-novo/BusinessBooking.js"
       - "muvora-projeto/muvora-novo/components/**"
       - "muvora-projeto/muvora-novo/assets/**"
       - "muvora-projeto/muvora-novo/package.json"
