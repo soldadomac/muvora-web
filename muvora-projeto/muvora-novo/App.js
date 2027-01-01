@@ -476,8 +476,6 @@ const moduleCategoryIcons = {
 };
 
 export default function App() {
-  const { width: viewportWidth } = useWindowDimensions();
-  const productImageWidth = Math.max(0, viewportWidth - 84);
 // AUTENTICAÇÃO GLOBAL MUVORA
 const [authUser, setAuthUser] = useState(null);
 const [publicBookingSlug, setPublicBookingSlug] = useState('');
@@ -4139,10 +4137,10 @@ async function handleLogoPress() {
           {images.length > 0 ? (
             <View style={styles.productGallery}>
               {images.length === 1 ? (
-                <View style={[styles.productSingleImageWrap, { width: productImageWidth }]}>
+                <View style={styles.productSingleImageWrap}>
                   <Image
                     source={{ uri: typeof images[0] === 'string' ? images[0] : images[0].uri }}
-                    style={[styles.productSingleImage, { width: productImageWidth }]}
+                    style={styles.productSingleImage}
                     resizeMode="contain"
                   />
                 </View>
@@ -4158,10 +4156,10 @@ async function handleLogoPress() {
                   decelerationRate="fast"
                 >
                   {images.map((img, index) => (
-                    <View key={index} style={[styles.productDetailImageWrap, { width: productImageWidth, minWidth: productImageWidth }]}>
+                    <View key={index} style={styles.productDetailImageWrap}>
                       <Image
                         source={{ uri: typeof img === 'string' ? img : img.uri }}
-                        style={[styles.productDetailImage, { width: productImageWidth }]}
+                        style={styles.productDetailImage}
                         resizeMode="contain"
                       />
                     </View>
@@ -7777,30 +7775,30 @@ const styles = StyleSheet.create({
   },
   detailIcon: { fontSize: 75, marginBottom: 15 },
   productGallery: {
-    alignSelf: 'center', width: '100%', marginBottom: 12,
-    alignItems: 'center'
+    width: '100%', alignSelf: 'center', marginBottom: 12,
+    alignItems: 'center', justifyContent: 'center'
   },
   productSingleImageWrap: {
-    alignSelf: 'center', minWidth: 0,
+    width: '100%', alignSelf: 'center', minWidth: 0,
     alignItems: 'center', justifyContent: 'center'
   },
   productSingleImage: {
-    height: 210, alignSelf: 'center', borderRadius: 12,
+    width: '100%', height: 210, alignSelf: 'center', borderRadius: 12,
     backgroundColor: '#101820'
   },
   productGalleryScroll: {
-    alignSelf: 'center', height: 178, flexGrow: 0
+    width: '100%', alignSelf: 'center', height: 178, flexGrow: 0
   },
   productGalleryContent: {
-    alignItems: 'center', justifyContent: 'center',
-    flexGrow: 1, paddingHorizontal: 2
+    width: '100%', alignItems: 'center', justifyContent: 'center',
+    flexGrow: 1, paddingHorizontal: 0
   },
   productDetailImageWrap: {
-    height: 178,
+    width: '100%', minWidth: '100%', height: 178, flexShrink: 0,
     alignItems: 'center', justifyContent: 'center'
   },
   productDetailImage: {
-    height: 165,
+    width: '100%', height: 165, alignSelf: 'center',
     borderRadius: 12,
     backgroundColor: '#101820'
   },
