@@ -2762,7 +2762,7 @@ async function handleLogoPress() {
     // Pequena tolerância para diferenças de relógio entre o aparelho e o servidor.
     const startsAt = new Date(Date.now() - 5 * 60 * 1000);
     const endsAt = new Date(Date.now() + plan.days * 24 * 60 * 60 * 1000);
-    const amount = Number(String(plan.price).replace('R$', '').replace(/\\./g, '').replace(',', '.').trim());
+    const amount = Number(String(plan.price).replace('R$', '').replace(/\./g, '').replace(',', '.').trim());
 
     try {
       const { data, error } = await supabase.from('marketplace_promotions').insert({
