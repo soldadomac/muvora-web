@@ -956,6 +956,7 @@ async function handleRegister() {
   } finally {
     setAuthLoading(false);
     setCaptchaToken(null);
+    setCaptchaMarkUsed(null);
     setCaptchaKey(key => key + 1);
   }
 }
@@ -1003,6 +1004,7 @@ async function handlePasswordRecovery() {
   } finally {
     setAuthLoading(false);
     setCaptchaToken(null);
+    setCaptchaMarkUsed(null);
     setCaptchaKey(key => key + 1);
   }
 }
