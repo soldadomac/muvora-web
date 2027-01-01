@@ -1,11 +1,14 @@
 import PostHog from 'posthog-react-native';
 import Constants from 'expo-constants';
+import { Platform } from 'react-native';
 
-// Read the project token optionally from app.config.js extras; never construct PostHog
-// with a placeholder token when POSTHOG_PROJECT_TOKEN is unset.
+// Read the project token optionally from app.config.js extras. Never construct a
+// PostHog client with a placeholder token when POSTHOG_PROJECT_TOKEN is unset.
 const token = Constants.expoConfig?.extra?.posthogProjectToken?.trim() || undefined;
 const host = Constants.expoConfig?.extra?.posthogHost?.trim() || 'https://us.i.posthog.com';
-const environment = Constants.expoConfig?.extra?.posthogEnvironment?.trim() || (__DEV__ ? 'development' : 'production');
+const environment =
+  Constants.expoConfig?.extra?.posthogEnvironment?.trim() ||
+  (__DEV__ ? 'development' : 'production');
 
 if (!token && __DEV__) {
   console.error(
@@ -13,19 +16,20 @@ if (!token && __DEV__) {
   );
 }
 
-// PostHog client instance, or null when POSTHOG_PROJECT_TOKEN is unset.
-// Import it from './posthog' and call it with optional chaining: posthog?.capture(...)
+// One client is shared by the app. A short flush interval and flushAt: 1 make
+// low-volume preview sessions visible promptly instead of waiting for a large batch.
 export const posthog = token
   ? new PostHog(token, {
       host,
       captureAppLifecycleEvents: true,
-      // SDK-native log capture: only lines sent explicitly via posthog.logger / posthog.captureLog
-      // are exported. Existing console.* output is not forwarded.
+      flushAt: 1,
+      flushInterval: 5000,
+      maxBatchSize: 100,
+      maxQueueSize: 1000,
       logs: {
         serviceName: 'muvora-app',
         environment,
       },
-      // Global exception autocapture: uncaught errors and unhandled promise rejections.
       errorTracking: {
         autocapture: {
           uncaughtExceptions: true,
@@ -40,5 +44,15 @@ if (posthog && __DEV__) {
   posthog.debug(true);
 }
 
-// Purpose-written log line marking app start; emitted and not awaited (flushed by the SDK in the background).
-posthog?.logger.info('app_started');
+// A dedicated startup event confirms that the configured client can enqueue an
+// event in each runtime. Flush immediately so preview checks do not depend on
+// the SDK's batch threshold or the user staying on the page.
+if (posthog) {
+  posthog.capture('muvora_app_started', {
+    platform: Platform.OS,
+    environment,
+  });
+  posthog.flush().catch((error) => {
+    if (__DEV__) console.warn('PostHog initial flush failed:', error?.message || error);
+  });
+}
