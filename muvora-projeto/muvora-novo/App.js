@@ -12,6 +12,7 @@ import { supabase } from './Supabase.js';
 import BusinessBooking from './BusinessBooking';
 
 const PASSWORD_RECOVERY_STORAGE_KEY = 'muvora_password_recovery_state_v1';
+const MARKETPLACE_PAGE_SIZE = 20;
 
 const C = {
   bg: '#101820', card: '#1C2A34', border: '#2B3B46',
@@ -1297,6 +1298,12 @@ async function handleLogout() {
   const [favorites, setFavorites] = useState([]);
 
   const [products, setProducts] = useState(initialProducts);
+  const [marketplaceLoading, setMarketplaceLoading] = useState(false);
+  const [marketplaceHasMore, setMarketplaceHasMore] = useState(true);
+  const marketplaceOffsetRef = useRef(0);
+  const marketplaceHasMoreRef = useRef(true);
+  const marketplaceLoadingRef = useRef(false);
+  const marketplaceGenerationRef = useRef(0);
   const [editingListing, setEditingListing] = useState(null);
   const [savingListing, setSavingListing] = useState(false);
   const [premiumListingIds, setPremiumListingIds] = useState([]);
@@ -1359,87 +1366,117 @@ async function handleLogout() {
     };
   }, [page]);
 
-  // CARREGAR ANÚNCIOS PUBLICADOS NO SUPABASE
-  useEffect(() => {
-    if (!authUser?.id) return;
+  // PAGINAÇÃO DO MARKETPLACE: busca anúncios em blocos de 20.
+  async function loadMarketplacePage(reset = false) {
+    if (!authUser?.id || marketplaceLoadingRef.current) return;
+    if (!reset && !marketplaceHasMoreRef.current) return;
 
-    let active = true;
-
-    async function loadMarketplaceListings() {
-      try {
-        const { data, error } = await supabase
-          .from('marketplace_listings_public')
-          .select('id,user_id,seller_type,title,description,category,subcategory,price,images,condition,address,city,state,created_at,property_details')
-          .order('created_at', { ascending: false });
-
-        if (error) throw error;
-
-        const savedProducts = (data || []).map(row => {
-          const details = row.property_details || {};
-          const images = Array.isArray(row.images)
-            ? row.images.map(image =>
-                typeof image === 'string'
-                  ? { uri: image, name: 'Foto do anúncio' }
-                  : image
-              )
-            : [];
-
-          return {
-            id: row.id,
-            title: row.title || '',
-            category: row.category || '',
-            subcategory: row.subcategory || '',
-            price: Number(row.price) || 0,
-            seller: row.seller_type === 'Loja' ? 'Loja' : 'Vendedor',
-            type: row.seller_type || 'Pessoa física',
-            icon: '📦',
-            description: row.description || '',
-            images,
-            condition: row.condition || '',
-            location: row.address || [row.city, row.state].filter(Boolean).join(' - '),
-            propertyPurpose: details.propertyPurpose || '',
-            bedrooms: details.bedrooms ?? '',
-            bathrooms: details.bathrooms ?? '',
-            parkingSpaces: details.parkingSpaces ?? '',
-            area: details.area ?? '',
-            landArea: details.landArea ?? '',
-            condominium: details.condominium || '',
-            iptu: details.iptu || '',
-            productDetails: details.productDetails || {},
-            address: {
-              city: row.city || '',
-              state: row.state || ''
-            },
-            addressStreet: '',
-            addressNumber: '',
-            addressZip: '',
-            addressNeighborhood: '',
-            addressCity: row.city || '',
-            addressState: row.state || '',
-            sellerWhatsApp: '',
-            coordinates: null,
-            userId: row.user_id,
-            createdAt: row.created_at
-          };
-        });
-
-        if (active) {
-          setProducts(old => [
-            ...savedProducts,
-            ...old.filter(product =>
-              !savedProducts.some(saved => saved.id === product.id)
-            )
-          ]);
-        }
-      } catch (error) {
-        console.error('Erro ao carregar anúncios:', error);
-      }
+    if (reset) {
+      marketplaceGenerationRef.current += 1;
+      marketplaceOffsetRef.current = 0;
+      marketplaceHasMoreRef.current = true;
+      setMarketplaceHasMore(true);
     }
 
-    loadMarketplaceListings();
+    const requestGeneration = marketplaceGenerationRef.current;
+    const offset = reset ? 0 : marketplaceOffsetRef.current;
+    marketplaceLoadingRef.current = true;
+    setMarketplaceLoading(true);
 
+    try {
+      const { data, error } = await supabase
+        .from('marketplace_listings_public')
+        .select('id,user_id,seller_type,title,description,category,subcategory,price,images,condition,address,city,state,created_at,property_details')
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(offset, offset + MARKETPLACE_PAGE_SIZE - 1);
+
+      if (error) throw error;
+      if (requestGeneration !== marketplaceGenerationRef.current) return;
+
+      const savedProducts = (data || []).map(row => {
+        const details = row.property_details || {};
+        const images = Array.isArray(row.images)
+          ? row.images.map(image =>
+              typeof image === 'string'
+                ? { uri: image, name: 'Foto do anúncio' }
+                : image
+            )
+          : [];
+
+        return {
+          id: row.id,
+          title: row.title || '',
+          category: row.category || '',
+          subcategory: row.subcategory || '',
+          price: Number(row.price) || 0,
+          seller: row.seller_type === 'Loja' ? 'Loja' : 'Vendedor',
+          type: row.seller_type || 'Pessoa física',
+          icon: '📦',
+          description: row.description || '',
+          images,
+          condition: row.condition || '',
+          location: row.address || [row.city, row.state].filter(Boolean).join(' - '),
+          propertyPurpose: details.propertyPurpose || '',
+          bedrooms: details.bedrooms ?? '',
+          bathrooms: details.bathrooms ?? '',
+          parkingSpaces: details.parkingSpaces ?? '',
+          area: details.area ?? '',
+          landArea: details.landArea ?? '',
+          condominium: details.condominium || '',
+          iptu: details.iptu || '',
+          productDetails: details.productDetails || {},
+          address: {
+            city: row.city || '',
+            state: row.state || ''
+          },
+          addressStreet: '',
+          addressNumber: '',
+          addressZip: '',
+          addressNeighborhood: '',
+          addressCity: row.city || '',
+          addressState: row.state || '',
+          sellerWhatsApp: '',
+          coordinates: null,
+          userId: row.user_id,
+          createdAt: row.created_at
+        };
+      });
+
+      marketplaceOffsetRef.current = offset + savedProducts.length;
+      marketplaceHasMoreRef.current = savedProducts.length === MARKETPLACE_PAGE_SIZE;
+      setMarketplaceHasMore(marketplaceHasMoreRef.current);
+
+      setProducts(old => {
+        const incomingIds = new Set(savedProducts.map(item => String(item.id)));
+        const existingIds = new Set(old.map(item => String(item.id)));
+        const newItems = savedProducts.filter(item => !existingIds.has(String(item.id)));
+        if (reset) {
+          return [
+            ...savedProducts,
+            ...old.filter(item => !incomingIds.has(String(item.id)))
+          ];
+        }
+        return [...old, ...newItems];
+      });
+    } catch (error) {
+      if (requestGeneration === marketplaceGenerationRef.current) {
+        console.error('Erro ao carregar anúncios:', error);
+      }
+    } finally {
+      if (requestGeneration === marketplaceGenerationRef.current) {
+        marketplaceLoadingRef.current = false;
+        setMarketplaceLoading(false);
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!authUser?.id) return;
+    loadMarketplacePage(true);
     return () => {
-      active = false;
+      marketplaceGenerationRef.current += 1;
+      marketplaceLoadingRef.current = false;
     };
   }, [authUser?.id]);
 
@@ -3777,12 +3814,31 @@ async function handleLogoPress() {
 
         <Text style={styles.sectionTitle}>Anúncios disponíveis</Text>
         <Text style={styles.subtitle}>
-          {filtered.length} anúncio(s) encontrado(s)
+          {filtered.length} anúncio(s) carregado(s) nesta busca
         </Text>
 
         {filtered.length === 0
-          ? <Text style={styles.empty}>Nenhum anúncio encontrado nesta categoria.</Text>
+          ? <Text style={styles.empty}>
+              {marketplaceLoading ? 'Carregando anúncios...' : 'Nenhum anúncio encontrado entre os anúncios carregados.'}
+            </Text>
           : filtered.map(productCard)}
+
+        {marketplaceHasMore && (
+          <Pressable
+            style={[styles.secondaryButton, { borderColor: C.green, marginTop: 8 }]}
+            disabled={marketplaceLoading}
+            onPress={() => loadMarketplacePage(false)}
+          >
+            <Text style={[styles.secondaryButtonText, { color: C.green }]}>
+              {marketplaceLoading ? 'Carregando...' : 'Carregar mais anúncios'}
+            </Text>
+          </Pressable>
+        )}
+        {!marketplaceHasMore && filtered.length > 0 && (
+          <Text style={[styles.subtitle, { textAlign: 'center', marginTop: 8 }]}>
+            Você chegou ao fim dos anúncios disponíveis.
+          </Text>
+        )}
       </>
     );
   }
