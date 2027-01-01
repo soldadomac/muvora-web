@@ -1314,8 +1314,8 @@ async function handleLogout() {
     async function loadMarketplaceListings() {
       try {
         const { data, error } = await supabase
-          .from('marketplace_listings')
-          .select('*')
+          .from('marketplace_listings_public')
+          .select('id,user_id,seller_type,title,description,category,subcategory,price,images,condition,address,city,state,created_at,property_details')
           .order('created_at', { ascending: false });
 
         if (error) throw error;
@@ -1353,23 +1353,17 @@ async function handleLogout() {
             iptu: details.iptu || '',
             productDetails: details.productDetails || {},
             address: {
-              street: row.street || '',
-              number: row.number || '',
-              zip: row.postal_code || '',
-              neighborhood: row.neighborhood || '',
               city: row.city || '',
               state: row.state || ''
             },
-            addressStreet: row.street || '',
-            addressNumber: row.number || '',
-            addressZip: row.postal_code || '',
-            addressNeighborhood: row.neighborhood || '',
+            addressStreet: '',
+            addressNumber: '',
+            addressZip: '',
+            addressNeighborhood: '',
             addressCity: row.city || '',
             addressState: row.state || '',
-            sellerWhatsApp: row.whatsapp || '',
-            coordinates: row.latitude != null && row.longitude != null
-              ? { latitude: row.latitude, longitude: row.longitude }
-              : null,
+            sellerWhatsApp: '',
+            coordinates: null,
             userId: row.user_id,
             createdAt: row.created_at
           };
@@ -1817,14 +1811,29 @@ async function handleLogout() {
   }
 
   async function openSellerWhatsApp(product) {
-    const phone = normalizeWhatsApp(
-      product?.sellerWhatsApp || product?.whatsapp || ''
-    );
+    if (!product?.id) {
+      Alert.alert('Contato indisponível', 'Não foi possível identificar este anúncio.');
+      return;
+    }
+
+    let phone = '';
+    try {
+      const { data, error } = await supabase.rpc(
+        'get_marketplace_listing_whatsapp',
+        { p_listing_id: product.id }
+      );
+      if (error) throw error;
+      phone = normalizeWhatsApp(data || '');
+    } catch (error) {
+      console.error('Erro ao consultar contato do anunciante:', error);
+      Alert.alert('Contato indisponível', 'Não foi possível consultar o WhatsApp deste anúncio. Tente novamente.');
+      return;
+    }
 
     if (!phone) {
       Alert.alert(
         'Contato indisponível',
-        'Este vendedor ainda não cadastrou um número de WhatsApp neste anúncio.'
+        'Este vendedor ainda não disponibilizou um número de WhatsApp neste anúncio.'
       );
       return;
     }
@@ -1884,11 +1893,27 @@ async function handleLogout() {
     setProductImages(old => old.filter((_, i) => i !== index));
   }
 
-  function startEditListing(product) {
+  async function startEditListing(product) {
     if (!product?.id || !authUser?.id || String(product.userId) !== String(authUser.id)) {
       Alert.alert('Acesso não permitido', 'Você só pode alterar anúncios publicados pela sua conta.');
       return;
     }
+
+    let privateData = null;
+    try {
+      const { data, error } = await supabase
+        .from('marketplace_listing_private')
+        .select('whatsapp,street,street_number,postal_code,neighborhood,latitude,longitude')
+        .eq('listing_id', product.id)
+        .eq('user_id', authUser.id)
+        .maybeSingle();
+      if (error) throw error;
+      privateData = data || null;
+    } catch (error) {
+      Alert.alert('Não foi possível abrir a edição', error?.message || 'Falha ao carregar os dados privados do anúncio.');
+      return;
+    }
+
     setEditingListing(product);
     setSellerType(product.type || 'Pessoa física');
     setSelectedCategory(product.category || 'Outros produtos');
@@ -1905,14 +1930,18 @@ async function handleLogout() {
       base64: null
     })).filter(image => image.uri));
     setProductCondition(product.condition || 'Novo');
-    setSellerWhatsApp(product.sellerWhatsApp || '');
-    setAddressStreet(product.addressStreet || product.address?.street || '');
-    setAddressNumber(product.addressNumber || product.address?.number || '');
-    setAddressZip(product.addressZip || product.address?.zip || '');
-    setAddressNeighborhood(product.addressNeighborhood || product.address?.neighborhood || '');
+    setSellerWhatsApp(privateData?.whatsapp || '');
+    setAddressStreet(privateData?.street || '');
+    setAddressNumber(privateData?.street_number || '');
+    setAddressZip(privateData?.postal_code || '');
+    setAddressNeighborhood(privateData?.neighborhood || '');
     setAddressCity(product.addressCity || product.address?.city || '');
     setAddressState(product.addressState || product.address?.state || '');
-    setProductCoordinates(product.coordinates || null);
+    setProductCoordinates(
+      privateData?.latitude != null && privateData?.longitude != null
+        ? { latitude: privateData.latitude, longitude: privateData.longitude }
+        : null
+    );
     setPropertyPurpose(product.propertyPurpose || 'Venda');
     setPropertyBedrooms(String(product.bedrooms ?? ''));
     setPropertyBathrooms(String(product.bathrooms ?? ''));
@@ -2213,8 +2242,8 @@ async function handleLogoPress() {
       let product = products.find(item => String(item.id) === String(offer?.source_id));
       if (!product && offer?.source_id) {
         const { data, error } = await supabase
-          .from('marketplace_listings')
-          .select('*')
+          .from('marketplace_listings_public')
+          .select('id,user_id,seller_type,title,description,category,subcategory,price,images,condition,address,city,state,created_at,property_details')
           .eq('id', offer.source_id)
           .maybeSingle();
         if (error) throw error;
@@ -2246,23 +2275,17 @@ async function handleLogoPress() {
             iptu: details.iptu || '',
             productDetails: details.productDetails || {},
             address: {
-              street: data.street || '',
-              number: data.number || '',
-              zip: data.postal_code || '',
-              neighborhood: data.neighborhood || '',
               city: data.city || '',
               state: data.state || ''
             },
-            addressStreet: data.street || '',
-            addressNumber: data.number || '',
-            addressZip: data.postal_code || '',
-            addressNeighborhood: data.neighborhood || '',
+            addressStreet: '',
+            addressNumber: '',
+            addressZip: '',
+            addressNeighborhood: '',
             addressCity: data.city || '',
             addressState: data.state || '',
-            sellerWhatsApp: data.whatsapp || offer.conditions?.whatsapp || '',
-            coordinates: data.latitude != null && data.longitude != null
-              ? { latitude: data.latitude, longitude: data.longitude }
-              : null,
+            sellerWhatsApp: '',
+            coordinates: null,
             userId: data.user_id,
             createdAt: data.created_at
           };
@@ -2279,16 +2302,29 @@ async function handleLogoPress() {
     }
   }
 
-  function openComparisonWhatsApp(offer) {
-    const phone = normalizeWhatsApp(offer?.conditions?.whatsapp);
-    if (!phone) {
-      Alert.alert('Contato indisponível', 'Este anunciante ainda não informou um WhatsApp válido.');
+  async function openComparisonWhatsApp(offer) {
+    const listingId = offer?.source_id;
+    if (!listingId) {
+      Alert.alert('Contato indisponível', 'Não foi possível identificar o anúncio de origem.');
       return;
     }
-    const message = encodeURIComponent(`Olá! Encontrei o anúncio de ${offer.productTitle || 'produto'} no Comparador de Preços da MUVORA. Ainda está disponível?`);
-    Linking.openURL(`https://wa.me/${phone}?text=${message}`).catch(() => {
-      Alert.alert('Não foi possível abrir o WhatsApp', 'Tente novamente ou use o contato do anúncio.');
-    });
+    try {
+      const { data, error } = await supabase.rpc(
+        'get_marketplace_listing_whatsapp',
+        { p_listing_id: listingId }
+      );
+      if (error) throw error;
+      const phone = normalizeWhatsApp(data || '');
+      if (!phone) {
+        Alert.alert('Contato indisponível', 'Este anunciante não disponibilizou WhatsApp neste anúncio.');
+        return;
+      }
+      const message = encodeURIComponent(`Olá! Encontrei o anúncio de ${offer.productTitle || 'produto'} no Comparador de Preços da MUVORA. Ainda está disponível?`);
+      await Linking.openURL(`https://wa.me/${phone}?text=${message}`);
+    } catch (error) {
+      console.error('Erro ao consultar contato do comparador:', error);
+      Alert.alert('Contato indisponível', 'Não foi possível consultar o WhatsApp deste anúncio. Tente novamente.');
+    }
   }
 
   async function publishDemo() {
@@ -2460,12 +2496,9 @@ async function handleLogoPress() {
         title: newProduct.title, description: newProduct.description || '',
         category: newProduct.category || '', subcategory: newProduct.subcategory || '',
         price: priceValue, images: uploadedImages, condition: newProduct.condition || '',
-        whatsapp: newProduct.sellerWhatsApp || '', address: newProduct.location || '',
-        street: newProduct.addressStreet || '', number: newProduct.addressNumber || '',
-        postal_code: newProduct.addressZip || '', neighborhood: newProduct.addressNeighborhood || '',
+        address: newProduct.location || '',
         city: newProduct.addressCity || '', state: newProduct.addressState || '',
-        latitude: newProduct.coordinates?.latitude ?? newProduct.coordinates?.lat ?? null,
-        longitude: newProduct.coordinates?.longitude ?? newProduct.coordinates?.lng ?? null,
+        // Dados privados ficam em marketplace_listing_private, protegidos por RLS.
         property_details: {
           propertyPurpose: newProduct.propertyPurpose || '', bedrooms: newProduct.bedrooms ?? null,
           bathrooms: newProduct.bathrooms ?? null, parkingSpaces: newProduct.parkingSpaces ?? null,
@@ -2478,17 +2511,45 @@ async function handleLogoPress() {
       if (editingListing?.id) {
         const { data, error } = await supabase.from('marketplace_listings')
           .update(listingPayload).eq('id', editingListing.id).eq('user_id', authUser.id)
-          .select().single();
+          .select('id,user_id').single();
         if (error) throw error;
         savedListing = data;
       } else {
         const { data, error } = await supabase.from('marketplace_listings')
-          .insert({ ...listingPayload, user_id: authUser.id }).select().single();
+          .insert({ ...listingPayload, user_id: authUser.id }).select('id,user_id').single();
         if (error) throw error;
         savedListing = data;
       }
       newProduct.id = savedListing.id;
       newProduct.userId = authUser.id;
+
+      const { error: privateSaveError } = await supabase
+        .from('marketplace_listing_private')
+        .upsert({
+          listing_id: savedListing.id,
+          user_id: authUser.id,
+          whatsapp: newProduct.sellerWhatsApp || '',
+          street: newProduct.addressStreet || '',
+          street_number: newProduct.addressNumber || '',
+          postal_code: newProduct.addressZip || '',
+          neighborhood: newProduct.addressNeighborhood || '',
+          latitude: newProduct.coordinates?.latitude ?? newProduct.coordinates?.lat ?? null,
+          longitude: newProduct.coordinates?.longitude ?? newProduct.coordinates?.lng ?? null,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'listing_id' });
+      if (privateSaveError) {
+        if (!editingListing?.id) {
+          const { error: rollbackError } = await supabase
+            .from('marketplace_listings')
+            .delete()
+            .eq('id', savedListing.id)
+            .eq('user_id', authUser.id);
+          if (rollbackError) {
+            console.error('Falha ao desfazer anúncio sem dados privados:', rollbackError);
+          }
+        }
+        throw privateSaveError;
+      }
 
       // Sincroniza o anúncio com o Comparador. A identidade é estrita:
       // categoria + subcategoria + título normalizado + condição fica na oferta.
@@ -2563,7 +2624,6 @@ async function handleLogoPress() {
                 ].filter(Boolean).join(', '),
             conditions: {
               condition: newProduct.condition || 'Novo',
-              whatsapp: newProduct.sellerWhatsApp || '',
               seller_type: newProduct.type || 'Pessoa física',
               subcategory: newProduct.subcategory || '',
               images: uploadedImages
