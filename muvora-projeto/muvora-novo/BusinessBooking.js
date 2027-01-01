@@ -174,6 +174,28 @@ export default function BusinessBooking({ slug }) {
   }, [store?.id, store?.timezone]);
 
   const selectedService = useMemo(() => services.find(item => item.id === serviceId), [services, serviceId]);
+  const displaySlots = useMemo(() => {
+    const merged = (slots || []).map(slot => {
+      const start = new Date(slot.slot_start).getTime();
+      const end = new Date(slot.slot_end || slot.slot_start).getTime();
+      const reserved = (reservedTimes || []).some(item => {
+        const reservedStart = new Date(item.starts_at).getTime();
+        const reservedEnd = new Date(item.ends_at).getTime();
+        return start < reservedEnd && end > reservedStart;
+      });
+      return { ...slot, isReserved: reserved };
+    });
+    (reservedTimes || []).forEach(item => {
+      const start = new Date(item.starts_at).getTime();
+      const exists = merged.some(slot => new Date(slot.slot_start).getTime() === start);
+      if (!exists) merged.push({
+        slot_start: item.starts_at,
+        slot_end: item.ends_at,
+        isReserved: true
+      });
+    });
+    return merged.sort((a, b) => new Date(a.slot_start) - new Date(b.slot_start));
+  }, [slots, reservedTimes]);
   const formatTime = value => {
     try {
       return new Date(value).toLocaleTimeString('pt-BR', {
@@ -324,9 +346,9 @@ export default function BusinessBooking({ slug }) {
                 <Text style={styles.closedDayText}>Não há horários de atendimento nesta data.</Text>
               </View> : slots.length ? <View style={styles.scheduleCard}>
                 {[
-                  { key: 'morning', title: 'MANHÃ', subtitle: 'Antes das 12h', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) < 12) },
-                  { key: 'afternoon', title: 'TARDE', subtitle: 'Das 12h às 17h59', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 12 && Number(formatTime(slot.slot_start).slice(0, 2)) < 18) },
-                  { key: 'evening', title: 'NOITE', subtitle: 'A partir das 18h', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 18) }
+                  { key: 'morning', title: 'MANHÃ', subtitle: 'Antes das 12h', range: displaySlots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) < 12) },
+                  { key: 'afternoon', title: 'TARDE', subtitle: 'Das 12h às 17h59', range: displaySlots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 12 && Number(formatTime(slot.slot_start).slice(0, 2)) < 18) },
+                  { key: 'evening', title: 'NOITE', subtitle: 'A partir das 18h', range: displaySlots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 18) }
                 ].filter(group => group.key !== 'evening' || group.range.length > 0).map(group => (
                   <View key={group.key} style={[styles.timeGroup, styles['timeGroup_' + group.key]]}>
                     <View style={styles.timeGroupHeading}>
@@ -340,10 +362,13 @@ export default function BusinessBooking({ slug }) {
                     {group.range.length ? <View style={styles.slotGrid}>
                       {group.range.map(slot => {
                         const active = selectedSlot?.slot_start === slot.slot_start;
-                        return <Pressable key={slot.slot_start} onPress={() => setSelectedSlot(slot)}
-                          style={[styles.slot, active && styles.slotActive]}>
-                          <Text style={[styles.slotText, active && styles.slotTextActive]}>{formatTime(slot.slot_start)}</Text>
-                          {active && <Text style={styles.slotSelectedMark}>✓</Text>}
+                        const reserved = !!slot.isReserved;
+                        return <Pressable key={slot.slot_start} disabled={reserved} onPress={() => setSelectedSlot(slot)}
+                          style={[styles.slot, active && styles.slotActive, reserved && styles.slotReserved]}>
+                          <Text style={[styles.slotText, active && styles.slotTextActive, reserved && styles.slotReservedText]}>{formatTime(slot.slot_start)}</Text>
+                          {reserved
+                            ? <Text style={styles.slotReservedLabel}>Reservado</Text>
+                            : active && <Text style={styles.slotSelectedMark}>✓</Text>}
                         </Pressable>;
                       })}
                     </View> : <Text style={styles.emptyPeriod}>Nenhum horário disponível neste período.</Text>}
@@ -425,6 +450,9 @@ const styles = StyleSheet.create({
   slotGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
   slot: { minWidth: 83, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 13, paddingHorizontal: 13, borderRadius: 12, borderWidth: 1, borderColor: '#3B5964', backgroundColor: '#22343E' },
   slotActive: { borderColor: COLORS.green, backgroundColor: '#16443F', shadowColor: COLORS.green, shadowOpacity: 0.22, shadowRadius: 8, elevation: 3 },
+  slotReserved: { borderColor: '#80505A', backgroundColor: '#3A2C31', opacity: 0.9 },
+  slotReservedText: { color: '#D6B7BD' },
+  slotReservedLabel: { color: '#FFC1CB', fontSize: 10, fontWeight: '900' },
   slotText: { color: COLORS.white, fontSize: 15, fontWeight: '900', fontVariant: ['tabular-nums'] },
   slotTextActive: { color: '#69E5D4' },
   slotSelectedMark: { color: '#69E5D4', fontSize: 12, fontWeight: '900' },
