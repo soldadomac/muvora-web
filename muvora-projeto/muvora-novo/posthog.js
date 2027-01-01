@@ -5,6 +5,7 @@ import Constants from 'expo-constants';
 // with a placeholder token when POSTHOG_PROJECT_TOKEN is unset.
 const token = Constants.expoConfig?.extra?.posthogProjectToken?.trim() || undefined;
 const host = Constants.expoConfig?.extra?.posthogHost?.trim() || 'https://us.i.posthog.com';
+const environment = Constants.expoConfig?.extra?.posthogEnvironment?.trim() || (__DEV__ ? 'development' : 'production');
 
 if (!token && __DEV__) {
   console.error(
@@ -22,7 +23,7 @@ export const posthog = token
       // are exported. Existing console.* output is not forwarded.
       logs: {
         serviceName: 'muvora-app',
-        environment: __DEV__ ? 'development' : 'production',
+        environment,
       },
       // Global exception autocapture: uncaught errors and unhandled promise rejections.
       errorTracking: {
