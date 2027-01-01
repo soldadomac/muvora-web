@@ -1947,6 +1947,7 @@ async function handleLogout() {
     }
   }
 
+  // Fotos do Marketplace: redimensionamento e compressão antes do upload (runtime nativo 1.0.3).
   async function pickProductImages() {
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
