@@ -1205,6 +1205,10 @@ async function handleLogout() {
   const [adminFinancial, setAdminFinancial] = useState([]);
   const [adminOperations, setAdminOperations] = useState({});
   const [adminLastUpdated, setAdminLastUpdated] = useState(null);
+  const [adminSection, setAdminSection] = useState('');
+  const [adminRecords, setAdminRecords] = useState([]);
+  const [adminSectionLoading, setAdminSectionLoading] = useState(false);
+  const [adminSectionError, setAdminSectionError] = useState('');
 
   // Se a pessoa abandonar a tela de redefinição sem salvar a senha,
   // cancelar automaticamente a sessão temporária de recuperação.
@@ -5876,6 +5880,62 @@ async function handleLogoPress() {
     }
   }
 
+  async function loadAdminSection(section) {
+    const requests = {
+      users: ['muvora_admin_list_profiles', { p_limit: 30, p_offset: 0 }],
+      stores: ['muvora_admin_list_stores', { p_limit: 30, p_offset: 0, p_status: null }],
+      campaigns: ['muvora_admin_list_ad_campaigns', { p_limit: 30, p_offset: 0, p_status: null }],
+      subscriptions: ['muvora_admin_list_subscriptions', { p_limit: 30, p_offset: 0, p_status: null }],
+      transactions: ['muvora_admin_list_payment_transactions', { p_limit: 30, p_offset: 0, p_status: null }],
+      paymentIntents: ['muvora_admin_list_payment_intents', { p_limit: 30, p_offset: 0, p_status: null }],
+      reports: ['muvora_admin_list_reports', { p_limit: 30, p_offset: 0, p_status: null }],
+      support: ['muvora_admin_list_support_tickets', { p_limit: 30, p_offset: 0, p_status: null }],
+      wallet: ['muvora_admin_list_wallet_accounts', { p_limit: 30, p_offset: 0, p_status: null }],
+      walletTransactions: ['muvora_admin_list_wallet_transactions', { p_limit: 30, p_offset: 0, p_status: null }],
+      events: ['muvora_admin_list_app_events', { p_limit: 30, p_offset: 0, p_user_id: null, p_module: null, p_event_name: null }],
+      audit: ['muvora_admin_list_audit_logs', { p_limit: 30, p_offset: 0, p_action: null }],
+      notifications: ['muvora_admin_list_notifications', { p_limit: 30, p_offset: 0, p_user_id: null, p_is_read: null }],
+      webhooks: ['muvora_admin_list_webhook_events', { p_limit: 30, p_offset: 0, p_status: null }]
+    };
+    const request = requests[section];
+    if (!request) return;
+    setAdminSection(section);
+    setAdminSectionLoading(true);
+    setAdminSectionError('');
+    setAdminRecords([]);
+    try {
+      const { data, error } = await supabase.rpc(request[0], request[1]);
+      if (error) throw error;
+      setAdminRecords(Array.isArray(data) ? data : []);
+    } catch (error) {
+      console.log('Erro ao consultar módulo administrativo:', section, error?.message);
+      setAdminSectionError(error?.message || 'Não foi possível consultar este módulo.');
+    } finally {
+      setAdminSectionLoading(false);
+    }
+  }
+
+  function adminSectionLabel(section) {
+    const labels = {
+      users: 'Usuários', stores: 'Lojas e empresas', campaigns: 'Campanhas MUVORA ADS',
+      subscriptions: 'Assinaturas', transactions: 'Transações', paymentIntents: 'Intenções de pagamento',
+      reports: 'Denúncias', support: 'Chamados de suporte', wallet: 'Carteiras',
+      walletTransactions: 'Movimentações da carteira', events: 'Atividade no aplicativo',
+      audit: 'Auditoria administrativa', notifications: 'Notificações', webhooks: 'Webhooks de pagamento'
+    };
+    return labels[section] || 'Módulo administrativo';
+  }
+
+  function adminDisplayValue(value) {
+    if (value === null || value === undefined || value === '') return '—';
+    if (typeof value === 'object') return JSON.stringify(value);
+    if (typeof value === 'string' && /^\\d{4}-\\d{2}-\\d{2}T/.test(value)) {
+      const date = new Date(value);
+      if (!Number.isNaN(date.getTime())) return date.toLocaleString('pt-BR');
+    }
+    return String(value);
+  }
+
   function formatAdminCurrency(value, currency = 'BRL') {
     const safeCurrency = /^[A-Z]{3}$/.test(String(currency || '')) ? currency : 'BRL';
     return Number(value || 0).toLocaleString('pt-BR', {
@@ -5968,6 +6028,41 @@ async function handleLogoPress() {
           {adminMetricCard('💬', 'Comentários', adminOperations.comunidade_comentarios_total)}
           {adminMetricCard('❤️', 'Curtidas', adminOperations.comunidade_curtidas_total)}
         </View>
+        <Text style={styles.sectionTitle}>Gerenciamento por módulo</Text>
+        <Text style={styles.noticeText}>Consultas administrativas protegidas. Selecione uma área para carregar os registros mais recentes.</Text>
+        <View style={styles.adminGrid}>
+          {[
+            ['users', '👥', 'Usuários'], ['stores', '🏪', 'Lojas/empresas'],
+            ['campaigns', '📢', 'Campanhas ADS'], ['subscriptions', '📄', 'Assinaturas'],
+            ['transactions', '💳', 'Transações'], ['paymentIntents', '🧾', 'Intenções de pagamento'],
+            ['reports', '🚩', 'Denúncias'], ['support', '🎫', 'Suporte'],
+            ['wallet', '👛', 'Carteiras'], ['walletTransactions', '💸', 'Movimentações'],
+            ['events', '📱', 'Atividade no app'], ['audit', '🛡️', 'Auditoria'],
+            ['notifications', '🔔', 'Notificações'], ['webhooks', '🔗', 'Webhooks']
+          ].map(([key, icon, label]) => (
+            <Pressable key={key} style={[styles.adminStat, adminSection === key ? { borderColor: C.green, borderWidth: 2 } : null]} onPress={() => loadAdminSection(key)} disabled={adminSectionLoading}>
+              <Text style={styles.adminMenuIcon}>{icon}</Text>
+              <Text style={styles.adminLabel}>{label}</Text>
+              <Text style={styles.groupDescription}>{adminSection === key ? 'Selecionado' : 'Consultar registros'}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {!!adminSection && (
+          <>
+            <Text style={styles.sectionTitle}>{adminSectionLabel(adminSection)}</Text>
+            {adminSectionLoading ? <Text style={styles.noticeText}>Carregando registros...</Text> : null}
+            {!!adminSectionError ? <Text style={styles.noticeText}>{adminSectionError}</Text> : null}
+            {!adminSectionLoading && !adminSectionError && adminRecords.length === 0 ? <Text style={styles.noticeText}>Nenhum registro encontrado nesta consulta.</Text> : null}
+            {adminRecords.map((record, index) => (
+              <View style={styles.adminAdCard} key={record.id || record.user_id || record.store_id || record.campaign_id || record.transaction_id || record.report_id || record.ticket_id || record.event_id || record.log_id || record.notification_id || index}>
+                {Object.entries(record).slice(0, 9).map(([key, value]) => (
+                  <Text style={styles.orderInfo} key={key}>{key.replace(/_/g, ' ')}: {adminDisplayValue(value)}</Text>
+                ))}
+              </View>
+            ))}
+          </>
+        )}
+
         <Text style={styles.sectionTitle}>Status dos dados</Text>
         <View style={styles.adminAdCard}>
           <Text style={styles.groupName}>Conexão administrativa</Text>
