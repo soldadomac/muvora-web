@@ -1,0 +1,47 @@
+name: MUVORA Oficial - Gerar APK
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "muvora-projeto/muvora-novo/app.json"
+      - "muvora-projeto/muvora-novo/eas.json"
+      - "muvora-projeto/muvora-novo/package.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: muvora-oficial-apk
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Compilar APK oficial Android
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: muvora-projeto/muvora-novo
+    steps:
+      - name: Baixar código oficial
+        uses: actions/checkout@v4
+
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar dependências
+        run: npm install --no-audit --no-fund
+
+      - name: Validar configuração Expo
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: npx eas-cli@latest project:info --non-interactive
+
+      - name: Gerar APK oficial no EAS
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: npx eas-cli@latest build --profile production --platform android --non-interactive
