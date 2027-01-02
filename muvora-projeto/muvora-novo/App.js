@@ -5591,9 +5591,9 @@ async function handleLogoPress() {
 
         <View style={styles.notice}>
           <Text style={styles.noticeText}>
-            ATENÇÃO: os preços e benefícios abaixo são ilustrativos.
-            Ainda não são ofertas comerciais definitivas e não geram
-            uma assinatura real.
+            MODO DE TESTE: escolha o plano e confira os benefícios e valores.
+            A seleção gera apenas um pedido pendente, sem cobrança real.
+            A assinatura só será ativada após integração e confirmação do pagamento.
           </Text>
         </View>
 
