@@ -362,20 +362,17 @@ const plans = [
 const subscriptionPlans = [
   {
     id: 'loja-essencial', name: 'Loja Essencial',
-    audience: 'Pequenos negócios', price: 'R$ 39,90',
-    period: 'por mês',
+    audience: 'Pequenos negócios', monthlyPrice: 39.90,
     features: ['Perfil comercial', 'Vitrine de produtos', 'Presença no Marketplace']
   },
   {
     id: 'loja-pro', name: 'Loja Pro',
-    audience: 'Lojas em crescimento', price: 'R$ 79,90',
-    period: 'por mês',
+    audience: 'Lojas em crescimento', monthlyPrice: 79.90,
     features: ['Benefícios Essencial', 'Mais recursos de divulgação', 'Vitrine ampliada']
   },
   {
     id: 'empresa', name: 'Empresa',
-    audience: 'Empresas e operações maiores',
-    price: 'R$ 149,90', period: 'por mês',
+    audience: 'Empresas e operações maiores', monthlyPrice: 149.90,
     features: ['Benefícios Pro', 'Recursos empresariais', 'Mais possibilidades de gestão']
   }
 ];
@@ -1146,6 +1143,8 @@ async function handleLogout() {
     street_address: '', address_number: '', neighborhood: '', postal_code: '',
     city: '', state: '', description: '', gps_latitude: null, gps_longitude: null
   });
+  const [selectedBusinessPlan, setSelectedBusinessPlan] = useState(subscriptionPlans[0]);
+  const [businessBillingCycle, setBusinessBillingCycle] = useState('monthly');
   const [businessManagerLoading, setBusinessManagerLoading] = useState(false);
   const [businessStaff, setBusinessStaff] = useState([]);
   const [businessServices, setBusinessServices] = useState([]);
@@ -6937,7 +6936,15 @@ async function handleLogoPress() {
       if (error) throw error;
       setSelectedBusiness(data);
       setMyBusinesses(current => [data, ...current]);
-      await openBusinessManagement(data);
+      const amount = businessBillingCycle === 'annual'
+        ? Number((selectedBusinessPlan.monthlyPrice * 10).toFixed(2))
+        : selectedBusinessPlan.monthlyPrice;
+      const formattedPrice = amount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+      openSubscriptionCheckout({
+        ...selectedBusinessPlan,
+        price: formattedPrice,
+        period: businessBillingCycle === 'annual' ? 'por ano · 12 meses (pague 10)' : 'por mês'
+      });
     } catch (error) {
       Alert.alert('Não foi possível cadastrar', error.message || 'Verifique os dados e tente novamente.');
     } finally {
@@ -6996,7 +7003,45 @@ async function handleLogoPress() {
   function renderBusinessRegistration() {
     return (
       <>
-        {header('Cadastrar negócio', 'Comece criando o espaço da sua empresa')}
+        {header('Cadastrar negócio', 'Escolha seu plano e crie o espaço da sua empresa')}
+        <Text style={styles.sectionTitle}>1. Escolha seu plano</Text>
+        <Text style={styles.subtitle}>Selecione o plano que melhor atende seu negócio.</Text>
+        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
+          {[
+            { id: 'monthly', label: 'Mensal' },
+            { id: 'annual', label: 'Anual · 2 meses grátis' }
+          ].map(option => (
+            <Pressable key={option.id} onPress={() => setBusinessBillingCycle(option.id)}
+              style={{ flex: 1, padding: 11, borderRadius: 12, borderWidth: 1, borderColor: businessBillingCycle === option.id ? C.green : C.border, backgroundColor: businessBillingCycle === option.id ? C.darkGreen : C.card }}>
+              <Text style={{ color: businessBillingCycle === option.id ? C.green : C.white, fontWeight: '900', fontSize: 12, textAlign: 'center' }}>{option.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {subscriptionPlans.map(plan => {
+          const annualPrice = Number((plan.monthlyPrice * 10).toFixed(2));
+          const shownPrice = businessBillingCycle === 'annual' ? annualPrice : plan.monthlyPrice;
+          const priceLabel = shownPrice.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+          return (
+            <Pressable key={plan.id} onPress={() => setSelectedBusinessPlan(plan)}
+              style={{ backgroundColor: selectedBusinessPlan.id === plan.id ? C.darkGreen : C.card, borderWidth: selectedBusinessPlan.id === plan.id ? 2 : 1, borderColor: selectedBusinessPlan.id === plan.id ? C.green : C.border, borderRadius: 14, padding: 14, marginBottom: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: C.white, fontWeight: '900', fontSize: 16 }}>{plan.name}</Text>
+                  <Text style={{ color: C.muted, fontSize: 11, marginTop: 3 }}>{plan.audience}</Text>
+                </View>
+                <Text style={{ color: C.green, fontSize: 17, fontWeight: '900' }}>{priceLabel}</Text>
+              </View>
+              <Text style={{ color: C.muted, fontSize: 11, marginTop: 3 }}>{businessBillingCycle === 'annual' ? 'por ano · equivalente a 10 mensalidades' : 'por mês'}</Text>
+              {plan.features.map(feature => <Text key={feature} style={{ color: C.white, fontSize: 11, marginTop: 6 }}>✓ {feature}</Text>)}
+              <Text style={{ color: selectedBusinessPlan.id === plan.id ? C.green : C.muted, fontSize: 11, fontWeight: '900', marginTop: 9 }}>{selectedBusinessPlan.id === plan.id ? '✓ PLANO SELECIONADO' : 'Toque para selecionar'}</Text>
+            </Pressable>
+          );
+        })}
+        <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 12, padding: 12, marginBottom: 16 }}>
+          <Text style={{ color: C.gold, fontSize: 11, fontWeight: '900' }}>SIMULAÇÃO DE ASSINATURA</Text>
+          <Text style={{ color: C.muted, fontSize: 11, lineHeight: 17, marginTop: 5 }}>A integração de cobrança ainda está pendente. O próximo passo registra apenas um pedido demonstrativo; nenhum valor será cobrado e o plano não será ativado como pago.</Text>
+        </View>
+        <Text style={styles.sectionTitle}>2. Dados e endereço do negócio</Text>
         <View style={{ backgroundColor: C.darkGreen, borderWidth: 1, borderColor: C.green, borderRadius: 15, padding: 15, marginBottom: 14 }}>
           <Text style={{ color: C.white, fontSize: 14, fontWeight: '900', marginBottom: 6 }}>📍 Endereço da empresa</Text>
           <Text style={{ color: '#C1E2DC', fontSize: 11, lineHeight: 17, marginBottom: 12 }}>Use o GPS do aparelho para localizar o endereço e preencher os campos automaticamente.</Text>
@@ -7040,9 +7085,9 @@ async function handleLogoPress() {
             style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, color: C.white, padding: 15, borderRadius: 12, marginBottom: 11, minHeight: field[0] === 'description' ? 82 : 50, textAlignVertical: field[0] === 'description' ? 'top' : 'center' }}
           />
         ))}
-        <Text style={{ color: C.muted, fontSize: 11, lineHeight: 17, marginBottom: 14 }}>Confira o endereço preenchido pelo GPS. Você poderá corrigir os dados e configurar horários, serviços e equipe depois. O cadastro não ativa uma assinatura nem realiza cobrança.</Text>
+        <Text style={{ color: C.muted, fontSize: 11, lineHeight: 17, marginBottom: 14 }}>Confira o endereço preenchido pelo GPS. Você poderá corrigir os dados e configurar horários, serviços e equipe depois. O cadastro registra seu plano escolhido e encaminha para um pedido demonstrativo. Nenhuma cobrança real é realizada nem há ativação paga.</Text>
         <Pressable disabled={businessSaving} style={[styles.primaryButton, { opacity: businessSaving ? 0.6 : 1 }]} onPress={handleCreateBusiness}>
-          <Text style={styles.primaryButtonText}>{businessSaving ? 'Salvando...' : 'Criar espaço do meu negócio'}</Text>
+          <Text style={styles.primaryButtonText}>{businessSaving ? 'Salvando...' : 'Criar negócio e continuar'}</Text>
         </Pressable>
         <Pressable style={styles.secondaryButton} onPress={() => setPage('businessHub')}>
           <Text style={styles.secondaryButtonText}>Voltar</Text>
