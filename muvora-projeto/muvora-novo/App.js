@@ -904,7 +904,6 @@ async function handleRegister() {
     Alert.alert('Senha inválida', 'Use pelo menos 6 caracteres.');
     return;
   }
-
   try {
     setAuthLoading(true);
 
@@ -914,7 +913,7 @@ async function handleRegister() {
       options: {
         data: {
           full_name: authName.trim()
-        }
+        },
       }
     });
 
@@ -1199,6 +1198,44 @@ async function handleLogout() {
   const [statusBanco, setStatusBanco] = useState('Verificando conexão...');
   const [businessLogoBusy, setBusinessLogoBusy] = useState(false);
   const [page, setPage] = useState('home');
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminAuthorized, setAdminAuthorized] = useState(false);
+  const [adminError, setAdminError] = useState('');
+  const [adminMetrics, setAdminMetrics] = useState({});
+  const [adminFinancial, setAdminFinancial] = useState([]);
+  const [adminOperations, setAdminOperations] = useState({});
+  const [adminLastUpdated, setAdminLastUpdated] = useState(null);
+  const [adminSection, setAdminSection] = useState('');
+  const [adminRecords, setAdminRecords] = useState([]);
+  const [adminSelectedTicketId, setAdminSelectedTicketId] = useState(null);
+  const [adminSupportSearch, setAdminSupportSearch] = useState('');
+  const [adminSupportMessages, setAdminSupportMessages] = useState([]);
+  const [adminSupportMessagesLoading, setAdminSupportMessagesLoading] = useState(false);
+  const [adminSupportMessagesError, setAdminSupportMessagesError] = useState('');
+  const [adminSupportReplyDraft, setAdminSupportReplyDraft] = useState('');
+  const [adminSupportReplySending, setAdminSupportReplySending] = useState(false);
+  const [adminSectionLoading, setAdminSectionLoading] = useState(false);
+  const [adminSectionError, setAdminSectionError] = useState('');
+  const [adminActionLoadingId, setAdminActionLoadingId] = useState(null);
+  const [adminPendingAction, setAdminPendingAction] = useState(null);
+  const [adminStatusFilter, setAdminStatusFilter] = useState('all');
+  const [adminOffset, setAdminOffset] = useState(0);
+  const [adminHasMore, setAdminHasMore] = useState(false);
+  useEffect(() => {
+    if (authUser?.id) return;
+    setAdminAuthorized(false);
+    setAdminMetrics({});
+    setAdminFinancial([]);
+    setAdminOperations({});
+    setAdminRecords([]);
+    setAdminSelectedTicketId(null);
+    setAdminSupportSearch('');
+    setAdminSupportMessages([]);
+    setAdminSupportMessagesError('');
+    setAdminSupportReplyDraft('');
+    setAdminSection('');
+    if (page === 'admin') setPage('home');
+  }, [authUser?.id, page]);
 
   // Se a pessoa abandonar a tela de redefinição sem salvar a senha,
   // cancelar automaticamente a sessão temporária de recuperação.
@@ -2210,6 +2247,11 @@ async function handleLogoPress() {
         return;
       }
 
+      const adminReady = await loadAdminDashboard();
+      if (!adminReady) {
+        Alert.alert('Painel administrativo', 'Não foi possível carregar os dados administrativos. Verifique sua conexão e tente novamente.');
+        return;
+      }
       setPage('admin');
       setSelectedGroup(null);
       setSelectedProduct(null);
@@ -4556,6 +4598,15 @@ async function handleLogoPress() {
                 />
               </React.Fragment>
             ))}
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, marginBottom: 8 }}>
+              <Pressable onPress={() => loadAdminSection(adminSection, { offset: Math.max(0, adminOffset - 30) })} disabled={adminOffset === 0 || adminSectionLoading} style={{ padding: 11, borderRadius: 9, backgroundColor: adminOffset === 0 ? '#26343D' : C.darkGreen, opacity: adminOffset === 0 ? 0.5 : 1 }}>
+                <Text style={{ color: C.white, fontWeight: '700' }}>← Anterior</Text>
+              </Pressable>
+              <Text style={styles.orderInfo}>Página {Math.floor(adminOffset / 30) + 1}</Text>
+              <Pressable onPress={() => loadAdminSection(adminSection, { offset: adminOffset + 30 })} disabled={!adminHasMore || adminSectionLoading} style={{ padding: 11, borderRadius: 9, backgroundColor: !adminHasMore ? '#26343D' : C.darkGreen, opacity: !adminHasMore ? 0.5 : 1 }}>
+                <Text style={{ color: C.white, fontWeight: '700' }}>Próxima →</Text>
+              </Pressable>
+            </View>
           </>
         )}
 
@@ -5825,147 +5876,561 @@ async function handleLogoPress() {
     );
   }
 
-  function renderAdmin() {
-    const totalAds = ads.length;
-    const pendingAds = ads.filter(ad =>
-      ad.status === 'Demonstrativo' ||
-      ad.status === 'Rascunho demonstrativo' ||
-      ad.status === 'Pendente' ||
-      ad.status === 'Aguardando pagamento e integração'
-    ).length;
-    const approvedAds = ads.filter(ad => ad.status === 'Aprovado (local)').length;
-    const rejectedAds = ads.filter(ad =>
-      ad.status === 'Reprovado (local)' ||
-      ad.status === 'Suspenso (local)'
-    ).length;
+  async function loadAdminDashboard() {
+    setAdminLoading(true);
+    setAdminError('');
+    try {
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (userError) throw userError;
+      if (!userData?.user?.id) throw new Error('Sua sessão expirou. Entre novamente.');
+      const { data: isAdmin, error: accessError } = await supabase.rpc('muvora_is_admin');
+      if (accessError) throw accessError;
+      if (isAdmin !== true) {
+        setAdminAuthorized(false);
+        setPage('home');
+        throw new Error('Acesso administrativo não autorizado para esta conta.');
+      }
+      const [metricsResult, financeResult, operationsResult] = await Promise.all([
+        supabase.rpc('muvora_admin_dashboard_metrics'),
+        supabase.rpc('muvora_admin_financial_overview'),
+        supabase.rpc('muvora_admin_operations_overview')
+      ]);
+      if (metricsResult.error) throw metricsResult.error;
+      if (financeResult.error) throw financeResult.error;
+      if (operationsResult.error) throw operationsResult.error;
+      const toMetricMap = rows => Object.fromEntries(
+        (Array.isArray(rows) ? rows : []).map(item => [item.metric, Number(item.value || 0)])
+      );
+      setAdminMetrics(toMetricMap(metricsResult.data));
+      setAdminFinancial(Array.isArray(financeResult.data) ? financeResult.data : []);
+      setAdminOperations(toMetricMap(operationsResult.data));
+      setAdminAuthorized(true);
+      setAdminLastUpdated(new Date());
+      return true;
+    } catch (error) {
+      console.log('Erro ao carregar Central do CEO:', error?.message);
+      setAdminError(error?.message || 'Não foi possível carregar os dados.');
+      return false;
+    } finally {
+      setAdminLoading(false);
+    }
+  }
 
+  async function loadAdminSupportMessages(ticketId) {
+    if (!ticketId) return;
+    if (adminSelectedTicketId === ticketId) {
+      setAdminSelectedTicketId(null);
+      setAdminSupportMessages([]);
+      setAdminSupportMessagesError('');
+      return;
+    }
+    setAdminSelectedTicketId(ticketId);
+    setAdminSupportMessages([]);
+    setAdminSupportMessagesError('');
+    setAdminSupportMessagesLoading(true);
+    try {
+      const { data, error } = await supabase.rpc('muvora_admin_list_support_messages', {
+        p_limit: 100,
+        p_offset: 0,
+        p_ticket_id: ticketId
+      });
+      if (error) throw error;
+      setAdminSupportMessages(Array.isArray(data) ? data : []);
+    } catch (error) {
+      console.log('Erro ao consultar conversa de suporte:', error?.message);
+      setAdminSupportMessagesError(error?.message || 'Não foi possível carregar a conversa.');
+    } finally {
+      setAdminSupportMessagesLoading(false);
+    }
+  }
+
+
+  async function refreshAdminSupportMessages(ticketId) {
+    if (!ticketId) return;
+    setAdminSupportMessagesLoading(true);
+    setAdminSupportMessagesError('');
+    try {
+      const { data, error } = await supabase.rpc('muvora_admin_list_support_messages', { p_limit: 100, p_offset: 0, p_ticket_id: ticketId });
+      if (error) throw error;
+      setAdminSupportMessages(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setAdminSupportMessagesError(error?.message || 'Não foi possível atualizar as mensagens.');
+    } finally { setAdminSupportMessagesLoading(false); }
+  }
+
+  async function sendAdminSupportReply(ticketId) {
+    const message = String(adminSupportReplyDraft || '').trim();
+    if (!ticketId || !message || adminSupportReplySending) return;
+    setAdminSupportReplySending(true);
+    setAdminSupportMessagesError('');
+    try {
+      const { error } = await supabase.rpc('muvora_admin_reply_support_ticket', { p_ticket_id: ticketId, p_message: message });
+      if (error) throw error;
+      setAdminSupportReplyDraft('');
+      await refreshAdminSupportMessages(ticketId);
+      await loadAdminSection('support', { offset: adminOffset, filter: adminStatusFilter });
+    } catch (error) {
+      setAdminSupportMessagesError(error?.message || 'Não foi possível enviar a resposta.');
+    } finally { setAdminSupportReplySending(false); }
+  }
+
+  async function executeAdminSupportStatusChange(action) {
+    if (!action?.id || !action?.status) return;
+    setAdminActionLoadingId(action.id);
+    setAdminSectionError('');
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!sessionData?.session?.user?.id) throw new Error('Sua sessão expirou. Entre novamente.');
+      const { data: isAdmin, error: adminError } = await supabase.rpc('muvora_is_admin');
+      if (adminError) throw adminError;
+      if (!isAdmin) throw new Error('Acesso administrativo negado.');
+      const { error } = await supabase.rpc('muvora_admin_update_support_ticket_status', { p_ticket_id: action.id, p_new_status: action.status });
+      if (error) throw error;
+      setAdminPendingAction(null);
+      await loadAdminSection('support', { offset: adminOffset, filter: adminStatusFilter });
+      if (adminSelectedTicketId === action.id) await refreshAdminSupportMessages(action.id);
+    } catch (error) {
+      setAdminSectionError(error?.message || 'Não foi possível atualizar o chamado.');
+    } finally { setAdminActionLoadingId(null); }
+  }
+
+  async function loadAdminSection(section, options = {}) {
+    const offset = Number.isFinite(options.offset) ? options.offset : 0;
+    const filter = options.filter !== undefined ? options.filter : (section === adminSection ? adminStatusFilter : 'all');
+    const status = filter === 'all' ? null : filter;
+    const requests = {
+      users: ['muvora_admin_list_profiles', { p_limit: 30, p_offset: offset }],
+      stores: ['muvora_admin_list_stores', { p_limit: 30, p_offset: offset, p_status: status }],
+      campaigns: ['muvora_admin_list_ad_campaigns', { p_limit: 30, p_offset: offset, p_status: status }],
+      subscriptions: ['muvora_admin_list_subscriptions', { p_limit: 30, p_offset: offset, p_status: status }],
+      transactions: ['muvora_admin_list_payment_transactions', { p_limit: 30, p_offset: offset, p_status: status }],
+      paymentIntents: ['muvora_admin_list_payment_intents', { p_limit: 30, p_offset: offset, p_status: status }],
+      reports: ['muvora_admin_list_reports', { p_limit: 30, p_offset: offset, p_status: status }],
+      support: ['muvora_admin_list_support_tickets', { p_limit: 30, p_offset: offset, p_status: status }],
+      wallet: ['muvora_admin_list_wallet_accounts', { p_limit: 30, p_offset: offset, p_status: status }],
+      walletTransactions: ['muvora_admin_list_wallet_transactions', { p_limit: 30, p_offset: offset, p_status: status }],
+      events: ['muvora_admin_list_app_events', { p_limit: 30, p_offset: offset, p_user_id: null, p_module: null, p_event_name: null }],
+      audit: ['muvora_admin_list_audit_logs', { p_limit: 30, p_offset: offset, p_action: null }],
+      notifications: ['muvora_admin_list_notifications', { p_limit: 30, p_offset: offset, p_user_id: null, p_is_read: null }],
+      webhooks: ['muvora_admin_list_webhook_events', { p_limit: 30, p_offset: offset, p_status: status }]
+    };
+    const request = requests[section];
+    if (!request) return;
+    setAdminSection(section);
+    setAdminStatusFilter(filter);
+    setAdminOffset(offset);
+    setAdminSectionLoading(true);
+    setAdminSectionError('');
+    setAdminRecords([]);
+    if (section !== 'support') {
+      setAdminSelectedTicketId(null);
+      setAdminSupportMessages([]);
+      setAdminSupportMessagesError('');
+      setAdminSupportReplyDraft('');
+    }
+    try {
+      const { data, error } = await supabase.rpc(request[0], request[1]);
+      if (error) throw error;
+      const rows = Array.isArray(data) ? data : [];
+      setAdminRecords(rows);
+      setAdminHasMore(rows.length === 30);
+    } catch (error) {
+      console.log('Erro ao consultar módulo administrativo:', section, error?.message);
+      setAdminSectionError(error?.message || 'Não foi possível consultar este módulo.');
+      setAdminHasMore(false);
+    } finally {
+      setAdminSectionLoading(false);
+    }
+  }
+
+  function adminAvailableStatusActions(record) {
+    const config = {
+      reports: {
+        id: record.report_id, current: record.status, type: 'moderation_report',
+        statuses: ['reviewing', 'resolved', 'rejected', 'pending']
+      },
+      stores: {
+        id: record.store_id, current: record.status, type: 'store',
+        statuses: ['active', 'suspended', 'pending']
+      },
+      campaigns: {
+        id: record.campaign_id, current: record.campaign_status, type: 'ad_campaign',
+        statuses: ['under_review', 'active', 'paused', 'completed', 'rejected', 'cancelled', 'pending']
+      },
+      subscriptions: {
+        id: record.subscription_id, current: record.subscription_status, type: 'store_subscription',
+        statuses: ['active', 'past_due', 'cancelled', 'expired', 'pending']
+      }
+    }[adminSection];
+    if (!config?.id) return [];
+    return config.statuses.filter(status => status !== config.current).map(status => ({
+      id: config.id, type: config.type, status
+    }));
+  }
+
+  function adminStatusLabel(status) {
+    const labels = {
+      pending: 'Pendente', reviewing: 'Em análise', under_review: 'Em revisão',
+      active: 'Ativo', paused: 'Pausado', suspended: 'Suspenso',
+      open: 'Aberto', in_progress: 'Em atendimento', waiting_user: 'Aguardando cliente',
+      resolved: 'Resolvido', closed: 'Encerrado', rejected: 'Rejeitado', completed: 'Concluído',
+      cancelled: 'Cancelado', past_due: 'Pagamento atrasado', expired: 'Expirado'
+    };
+    return labels[status] || status;
+  }
+
+  function confirmAdminStatusChange(action) {
+    if (!adminAuthorized || !action?.id || adminActionLoadingId) return;
+    const isPaidRequired = action.status === 'active' &&
+      ((action.type === 'ad_campaign' && adminRecords.find(r => r.campaign_id === action.id)?.payment_status !== 'paid') ||
+       (action.type === 'store_subscription' && adminRecords.find(r => r.subscription_id === action.id)?.payment_status !== 'paid'));
+    setAdminPendingAction({
+      ...action,
+      requiresPaidConfirmation: isPaidRequired
+    });
+  }
+
+  async function executeAdminStatusChange(action) {
+    if (!adminAuthorized || !action?.id || adminActionLoadingId) return;
+    setAdminActionLoadingId(action.id);
+    try {
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError || !authData?.user?.id) throw new Error('Sua sessão expirou. Entre novamente.');
+      const { data: isAdmin, error: adminCheckError } = await supabase.rpc('muvora_is_admin');
+      if (adminCheckError) throw adminCheckError;
+      if (isAdmin !== true) {
+        setAdminAuthorized(false);
+        setPage('home');
+        throw new Error('Acesso administrativo não autorizado.');
+      }
+      const { error } = await supabase.rpc('muvora_admin_update_status', {
+        p_target_type: action.type,
+        p_target_id: action.id,
+        p_new_status: action.status,
+        p_resolution: action.type === 'moderation_report' && ['resolved', 'rejected'].includes(action.status)
+          ? 'Analisada pela administração MUVORA.' : null
+      });
+      if (error) throw error;
+      setAdminPendingAction(null);
+      Alert.alert('Atualização concluída', 'O status foi atualizado e a operação foi registrada na auditoria.');
+      await loadAdminSection(adminSection);
+      await loadAdminDashboard();
+    } catch (error) {
+      Alert.alert('Não foi possível atualizar', error?.message || 'Tente novamente.');
+    } finally {
+      setAdminActionLoadingId(null);
+    }
+  }
+
+  function adminSectionLabel(section) {
+    const labels = {
+      users: 'Usuários', stores: 'Lojas e empresas', campaigns: 'Campanhas MUVORA ADS',
+      subscriptions: 'Assinaturas', transactions: 'Transações', paymentIntents: 'Intenções de pagamento',
+      reports: 'Denúncias', support: 'Chamados de suporte', wallet: 'Carteiras',
+      walletTransactions: 'Movimentações da carteira', events: 'Atividade no aplicativo',
+      audit: 'Auditoria administrativa', notifications: 'Notificações', webhooks: 'Webhooks de pagamento'
+    };
+    return labels[section] || 'Módulo administrativo';
+  }
+
+  function adminDisplayValue(value) {
+    if (value === null || value === undefined || value === '') return '—';
+    if (typeof value === 'object') return JSON.stringify(value);
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
+      const date = new Date(value);
+      if (!Number.isNaN(date.getTime())) return date.toLocaleString('pt-BR');
+    }
+    return String(value);
+  }
+
+  function formatAdminCurrency(value, currency = 'BRL') {
+    const safeCurrency = /^[A-Z]{3}$/.test(String(currency || '')) ? currency : 'BRL';
+    return Number(value || 0).toLocaleString('pt-BR', {
+      style: 'currency', currency: safeCurrency, maximumFractionDigits: 2
+    });
+  }
+
+  function adminMetricCard(icon, label, value, hint) {
+    return (
+      <View style={styles.adminStat} key={label}>
+        <Text style={styles.adminMenuIcon}>{icon}</Text>
+        <Text style={styles.adminNumber}>{typeof value === 'string' ? value : Number(value || 0).toLocaleString('pt-BR')}</Text>
+        <Text style={styles.adminLabel}>{label}</Text>
+        {!!hint && <Text style={styles.groupDescription}>{hint}</Text>}
+      </View>
+    );
+  }
+
+  function renderAdmin() {
+    const financialTotal = adminFinancial.reduce((sum, row) => sum + Number(row.total_paid || 0), 0);
+    const paidCount = adminFinancial.reduce((sum, row) => sum + Number(row.paid_transactions || 0), 0);
+    const pendingPayments = adminFinancial.reduce((sum, row) => sum + Number(row.pending_transactions || 0), 0);
+    const currency = adminFinancial[0]?.currency || 'BRL';
     return (
       <>
-        {header('Painel Administrativo', 'Central de controle MUVORA')}
-
+        {header('Central de Controle', 'Painel administrativo exclusivo do CEO')}
         <View style={styles.adminWarning}>
-          <Text style={styles.adminWarningTitle}>⚠️ Modo administrativo temporário</Text>
-          <Text style={styles.noticeText}>
-            Painel sem login. As alterações são locais e não são gravadas
-            no Supabase. Não use esta versão para administrar dados reais.
-          </Text>
+          <Text style={styles.adminWarningTitle}>🔐 Acesso administrativo validado</Text>
+          <Text style={styles.noticeText}>Indicadores carregados diretamente do banco de dados MUVORA e protegidos por autorização administrativa.</Text>
         </View>
-
-        <Text style={styles.sectionTitle}>Visão geral</Text>
-
+        <View style={styles.adminActions}>
+          <Pressable style={styles.primaryButton} onPress={loadAdminDashboard} disabled={adminLoading}>
+            <Text style={styles.primaryButtonText}>{adminLoading ? 'Atualizando...' : '↻ Atualizar indicadores'}</Text>
+          </Pressable>
+          <Pressable style={styles.secondaryButton} onPress={goHome}>
+            <Text style={styles.secondaryButtonText}>Voltar à MUVORA</Text>
+          </Pressable>
+        </View>
+        {!!adminLastUpdated && <Text style={styles.noticeText}>Última atualização: {adminLastUpdated.toLocaleString('pt-BR')}</Text>}
+        {!!adminError && (
+          <View style={styles.adminWarning}>
+            <Text style={styles.adminWarningTitle}>Não foi possível atualizar</Text>
+            <Text style={styles.noticeText}>{adminError}</Text>
+          </View>
+        )}
+        <Text style={styles.sectionTitle}>Visão geral da plataforma</Text>
         <View style={styles.adminGrid}>
-          <View style={styles.adminStat}>
-            <Text style={styles.adminNumber}>{totalAds}</Text>
-            <Text style={styles.adminLabel}>Campanhas</Text>
-          </View>
-          <View style={styles.adminStat}>
-            <Text style={styles.adminNumber}>{pendingAds}</Text>
-            <Text style={styles.adminLabel}>Pendentes</Text>
-          </View>
-          <View style={styles.adminStat}>
-            <Text style={styles.adminNumber}>{approvedAds}</Text>
-            <Text style={styles.adminLabel}>Aprovadas localmente</Text>
-          </View>
-          <View style={styles.adminStat}>
-            <Text style={styles.adminNumber}>{rejectedAds}</Text>
-            <Text style={styles.adminLabel}>Reprovadas/suspensas</Text>
-          </View>
+          {adminMetricCard('👥', 'Usuários cadastrados', adminMetrics.usuarios_total)}
+          {adminMetricCard('🏪', 'Lojas e empresas', adminMetrics.lojas_total)}
+          {adminMetricCard('🛍️', 'Anúncios publicados', adminMetrics.anuncios_total)}
+          {adminMetricCard('🟢', 'Anúncios ativos', adminMetrics.anuncios_ativos)}
+          {adminMetricCard('⏳', 'Anúncios pendentes', adminMetrics.anuncios_pendentes)}
+          {adminMetricCard('📢', 'Campanhas de anúncios', adminMetrics.campanhas_total)}
+          {adminMetricCard('🚀', 'Campanhas ativas', adminMetrics.campanhas_ativas)}
+          {adminMetricCard('🕓', 'Campanhas pendentes', adminMetrics.campanhas_pendentes)}
+          {adminMetricCard('📄', 'Assinaturas', adminMetrics.assinaturas_total)}
+          {adminMetricCard('✅', 'Assinaturas ativas', adminMetrics.assinaturas_ativas)}
+          {adminMetricCard('🎫', 'Chamados de suporte', adminMetrics.chamados_total)}
+          {adminMetricCard('📬', 'Chamados abertos', adminMetrics.chamados_abertos)}
+          {adminMetricCard('🚩', 'Denúncias recebidas', adminMetrics.denuncias_total)}
+          {adminMetricCard('⚠️', 'Denúncias pendentes', adminMetrics.denuncias_pendentes)}
         </View>
-
-        <Text style={styles.sectionTitle}>MUVORA Pay — demonstração</Text>
-
+        <Text style={styles.sectionTitle}>Financeiro — dados do banco</Text>
         <View style={styles.adminGrid}>
-          <View style={styles.adminStat}>
-            <Text style={styles.adminNumber}>{purchases.length}</Text>
-            <Text style={styles.adminLabel}>Pedidos demonstrativos</Text>
-          </View>
-          <View style={styles.adminStat}>
-            <Text style={styles.adminNumber}>R$ 0,00</Text>
-            <Text style={styles.adminLabel}>Receita real recebida</Text>
-          </View>
+          {adminMetricCard('💳', 'Transações registradas', adminFinancial.reduce((n, row) => n + Number(row.total_transactions || 0), 0))}
+          {adminMetricCard('✔️', 'Pagamentos confirmados', paidCount)}
+          {adminMetricCard('⌛', 'Pagamentos pendentes', pendingPayments)}
+          {adminMetricCard('💰', 'Total efetivamente pago', formatAdminCurrency(financialTotal, currency))}
         </View>
-
-        <Text style={styles.noticeText}>
-          Receita real: R$ 0,00. Integração de pagamento pendente.
-          Os pedidos registrados nesta versão não são cobranças.
-        </Text>
-
-        <Pressable style={styles.primaryButton} onPress={() => setPage('paymentHistory')}>
-          <Text style={styles.primaryButtonText}>Ver pedidos MUVORA Pay</Text>
-        </Pressable>
-
-        <Pressable style={styles.secondaryButton} onPress={() => setPage('subscriptions')}>
-          <Text style={styles.secondaryButtonText}>Gerenciar planos de assinatura</Text>
-        </Pressable>
-
-        <Text style={styles.sectionTitle}>Gerenciamento da plataforma</Text>
-
-        {[
-          { icon: '🛍️', title: 'Marketplace', description: `${products.length} anúncios cadastrados localmente` },
-          { icon: '🏠', title: 'Imóveis', description: `${products.filter(p => p.category === 'Imóveis').length} imóveis cadastrados localmente` },
-          { icon: '📢', title: 'MUVORA ADS', description: `${ads.length} campanhas cadastradas localmente` },
-          { icon: '🏪', title: 'Lojas e empresas', description: 'Gerenciamento em desenvolvimento' },
-          { icon: '👥', title: 'Usuários', description: 'Cadastro em desenvolvimento' },
-          { icon: '💰', title: 'Pagamentos', description: 'Gateway ainda não integrado' },
-          { icon: '📊', title: 'Relatórios', description: 'Estatísticas reais ainda não conectadas' }
-        ].map(item => (
-          <View style={styles.adminMenuCard} key={item.title}>
-            <Text style={styles.adminMenuIcon}>{item.icon}</Text>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.groupName}>{item.title}</Text>
-              <Text style={styles.groupDescription}>{item.description}</Text>
-            </View>
+        {adminFinancial.length ? adminFinancial.map((row, index) => (
+          <View style={styles.adminAdCard} key={row.currency || index}>
+            <Text style={styles.groupName}>Resumo em {row.currency || 'BRL'}</Text>
+            <Text style={styles.orderInfo}>Receita de campanhas: {formatAdminCurrency(row.ads_revenue, row.currency)}</Text>
+            <Text style={styles.orderInfo}>Receita de assinaturas: {formatAdminCurrency(row.subscriptions_revenue, row.currency)}</Text>
+            <Text style={styles.orderInfo}>Outras receitas: {formatAdminCurrency(row.other_revenue, row.currency)}</Text>
+            <Text style={styles.orderInfo}>Falhas/rejeições: {Number(row.failed_transactions || 0).toLocaleString('pt-BR')}</Text>
+            <Text style={styles.orderInfo}>Canceladas: {Number(row.cancelled_transactions || 0).toLocaleString('pt-BR')}</Text>
           </View>
-        ))}
-
-        <Text style={styles.sectionTitle}>Gerenciar campanhas MUVORA ADS</Text>
-
-        {ads.map(ad => (
-          <View style={styles.adminAdCard} key={ad.id}>
-            <View style={styles.myAdTop}>
-              <Text style={styles.adIconSmall}>{ad.icon}</Text>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.groupName}>{ad.title}</Text>
-                <Text style={styles.groupDescription}>
-                  {ad.advertiser} · {ad.format}
-                </Text>
+        )) : <Text style={styles.noticeText}>Ainda não há transações para apresentar no resumo financeiro.</Text>}
+        <Text style={styles.noticeText}>Somente transações marcadas como pagas entram na receita recebida. Pedidos demonstrativos e pagamentos pendentes não são contabilizados como receita.</Text>
+        <Text style={styles.sectionTitle}>Operações dos módulos</Text>
+        <View style={styles.adminGrid}>
+          {adminMetricCard('🛵', 'Pedidos de delivery', adminOperations.delivery_pedidos_total)}
+          {adminMetricCard('⏳', 'Delivery pendente', adminOperations.delivery_pedidos_pendentes)}
+          {adminMetricCard('📦', 'Delivery concluído', adminOperations.delivery_pedidos_concluidos)}
+          {adminMetricCard('✈️', 'Reservas de viagens', adminOperations.viagens_reservas_total)}
+          {adminMetricCard('⌛', 'Reservas pendentes', adminOperations.viagens_reservas_pendentes)}
+          {adminMetricCard('🟢', 'Reservas confirmadas', adminOperations.viagens_reservas_confirmadas)}
+          {adminMetricCard('📰', 'Publicações na comunidade', adminOperations.comunidade_publicacoes_total)}
+          {adminMetricCard('💬', 'Comentários', adminOperations.comunidade_comentarios_total)}
+          {adminMetricCard('❤️', 'Curtidas', adminOperations.comunidade_curtidas_total)}
+        </View>
+        <Text style={styles.sectionTitle}>Gerenciamento por módulo</Text>
+        <Text style={styles.noticeText}>Consultas administrativas protegidas. Selecione uma área para carregar os registros mais recentes.</Text>
+        <View style={styles.adminGrid}>
+          {[
+            ['users', '👥', 'Usuários'], ['stores', '🏪', 'Lojas/empresas'],
+            ['campaigns', '📢', 'Campanhas ADS'], ['subscriptions', '📄', 'Assinaturas'],
+            ['transactions', '💳', 'Transações'], ['paymentIntents', '🧾', 'Intenções de pagamento'],
+            ['reports', '🚩', 'Denúncias'], ['support', '🎫', 'Suporte'],
+            ['wallet', '👛', 'Carteiras'], ['walletTransactions', '💸', 'Movimentações'],
+            ['events', '📱', 'Atividade no app'], ['audit', '🛡️', 'Auditoria'],
+            ['notifications', '🔔', 'Notificações'], ['webhooks', '🔗', 'Webhooks']
+          ].map(([key, icon, label]) => (
+            <Pressable key={key} style={[styles.adminStat, adminSection === key ? { borderColor: C.green, borderWidth: 2 } : null]} onPress={() => loadAdminSection(key)} disabled={adminSectionLoading}>
+              <Text style={styles.adminMenuIcon}>{icon}</Text>
+              <Text style={styles.adminLabel}>{label}</Text>
+              <Text style={styles.groupDescription}>{adminSection === key ? 'Selecionado' : 'Consultar registros'}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {!!adminSection && (
+          <>
+            <Text style={styles.sectionTitle}>{adminSectionLabel(adminSection)}</Text>
+            {['stores', 'campaigns', 'subscriptions', 'transactions', 'paymentIntents', 'reports', 'support', 'wallet', 'walletTransactions', 'webhooks'].includes(adminSection) && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 10 }}>
+                {['all', 'pending', 'open', 'in_progress', 'waiting_user', 'active', 'reviewing', 'resolved', 'closed', 'rejected', 'suspended', 'paid', 'failed', 'cancelled'].map(status => (
+                  <Pressable key={status} onPress={() => loadAdminSection(adminSection, { offset: 0, filter: status })} disabled={adminSectionLoading} style={{ paddingVertical: 7, paddingHorizontal: 10, borderRadius: 16, borderWidth: 1, borderColor: adminStatusFilter === status ? C.green : C.border, backgroundColor: adminStatusFilter === status ? C.darkGreen : C.card }}>
+                    <Text style={{ color: C.white, fontSize: 11, fontWeight: '700' }}>{status === 'all' ? 'Todos' : adminStatusLabel(status)}</Text>
+                  </Pressable>
+                ))}
               </View>
-            </View>
+            )}
+            {adminSection === 'support' && (
+              <View style={{ marginBottom: 12 }}>
+                <TextInput
+                  value={adminSupportSearch}
+                  onChangeText={setAdminSupportSearch}
+                  placeholder="Buscar por assunto, usuário, categoria ou mensagem..."
+                  placeholderTextColor={C.muted}
+                  style={{ backgroundColor: C.card, color: C.white, borderColor: C.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 13, paddingVertical: 11, fontSize: 13 }}
+                  autoCapitalize="none"
+                />
+                <Text style={styles.noticeText}>A busca filtra os chamados carregados nesta página. Use os filtros e a paginação para ampliar a consulta.</Text>
+                <View style={{ marginTop: 12, padding: 12, backgroundColor: '#14232D', borderRadius: 12, borderWidth: 1, borderColor: C.border }}>
+                  <Text style={{ color: C.green, fontSize: 12, fontWeight: '900', marginBottom: 9 }}>Visão rápida desta página</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {adminMetricCard('🎫', 'Chamados carregados', adminRecords.length)}
+                    {adminMetricCard('🚨', 'Prioridade urgente/alta', adminRecords.filter(item => ['urgent', 'high'].includes(String(item.priority || '').toLowerCase())).length)}
+                    {adminMetricCard('🕓', 'Em aberto', adminRecords.filter(item => ['pending', 'open', 'in_progress', 'in progress', 'awaiting_response', 'awaiting response'].includes(String(item.ticket_status || item.status || '').toLowerCase())).length)}
+                    {adminMetricCard('✅', 'Resolvidos/fechados', adminRecords.filter(item => ['resolved', 'closed', 'completed'].includes(String(item.ticket_status || item.status || '').toLowerCase())).length)}
+                  </View>
+                  <Text style={styles.noticeText}>Os números acima consideram somente os chamados carregados nesta página, respeitando o filtro de status atual.</Text>
+                </View>
+              </View>
+            )}
+            <Text style={styles.noticeText}>Exibindo até 30 registros por página. Use a navegação para consultar os próximos.</Text>
+            {adminSectionLoading ? <Text style={styles.noticeText}>Carregando registros...</Text> : null}
+            {!!adminSectionError ? <Text style={styles.noticeText}>{adminSectionError}</Text> : null}
+            {!adminSectionLoading && !adminSectionError && adminRecords.length === 0 ? <Text style={styles.noticeText}>Nenhum registro encontrado nesta consulta.</Text> : null}
+            {adminSection === 'support' && !adminSectionLoading && !adminSectionError && adminRecords.length > 0 &&
+              !adminRecords.some(record => normalizeComparisonText([record.subject, record.description, record.user_name, record.category, record.priority, record.ticket_status].join(' ')).includes(normalizeComparisonText(adminSupportSearch))) &&
+              normalizeComparisonText(adminSupportSearch).length > 0 ? <Text style={styles.noticeText}>Nenhum chamado corresponde à busca nesta página.</Text> : null}
+            {(adminSection === 'support'
+              ? adminRecords
+                  .filter(record => normalizeComparisonText([record.subject, record.description, record.user_name, record.category, record.priority, record.ticket_status].join(' ')).includes(normalizeComparisonText(adminSupportSearch)))
+                  .sort((a, b) => {
+                    const rank = value => ({ urgent: 0, high: 1, medium: 2, normal: 2, low: 3 }[String(value || '').toLowerCase()] ?? 4);
+                    return rank(a.priority) - rank(b.priority) || new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0);
+                  })
+              : adminRecords).map((record, index) => (
+              <View style={styles.adminAdCard} key={record.id || record.user_id || record.store_id || record.campaign_id || record.transaction_id || record.report_id || record.ticket_id || record.event_id || record.log_id || record.notification_id || index}>
+                {adminSection === 'support' ? (
+                  <>
+                    <Text style={{ color: C.white, fontWeight: '900', fontSize: 15 }}>{record.subject || 'Chamado sem assunto'}</Text>
+                    <Text style={styles.orderInfo}>Solicitante: {record.user_name || record.user_id || 'Usuário não identificado'}</Text>
+                    <Text style={styles.orderInfo}>Categoria: {record.category || '—'} · Prioridade: {record.priority || '—'}</Text>
+                    <Text style={styles.orderInfo}>Status: {adminStatusLabel(record.ticket_status || record.status || 'pending')}</Text>
+                    <Text style={styles.orderInfo}>Criado: {adminDisplayValue(record.created_at)} · Atualizado: {adminDisplayValue(record.updated_at)}</Text>
+                    {!!record.description ? <Text style={{ color: C.white, fontSize: 12, lineHeight: 18, marginTop: 8 }}>{record.description}</Text> : null}
+                  </>
+                ) : Object.entries(record).slice(0, 9).map(([key, value]) => (
+                  <Text style={styles.orderInfo} key={key}>{key.replace(/_/g, ' ')}: {adminDisplayValue(value)}</Text>
+                ))}
+                {adminSection === 'support' && !!record.ticket_id && (
+                  <View style={{ marginTop: 12 }}>
+                    <Pressable
+                      onPress={() => loadAdminSupportMessages(record.ticket_id)}
+                      disabled={adminSupportMessagesLoading}
+                      style={{ alignSelf: 'flex-start', backgroundColor: C.darkGreen, borderColor: C.green, borderWidth: 1, borderRadius: 9, paddingVertical: 10, paddingHorizontal: 13, opacity: adminSupportMessagesLoading ? 0.6 : 1 }}
+                    >
+                      <Text style={{ color: C.white, fontWeight: '800', fontSize: 12 }}>
+                        {adminSelectedTicketId === record.ticket_id ? 'Fechar conversa' : 'Ver conversa e mensagens'}
+                      </Text>
+                    </Pressable>
+                    {adminSelectedTicketId === record.ticket_id && (
+                      <View style={{ marginTop: 10, padding: 12, borderRadius: 12, backgroundColor: '#14232D', borderWidth: 1, borderColor: C.border }}>
+                        <Text style={{ color: C.green, fontWeight: '900', marginBottom: 10 }}>Histórico do chamado</Text>
+                        {adminSupportMessagesLoading ? <Text style={styles.noticeText}>Carregando mensagens...</Text> : null}
+                        {!!adminSupportMessagesError ? <Text style={styles.noticeText}>{adminSupportMessagesError}</Text> : null}
+                        {!adminSupportMessagesLoading && !adminSupportMessagesError && adminSupportMessages.length === 0 ? (
+                          <Text style={styles.noticeText}>Este chamado ainda não possui mensagens registradas.</Text>
+                        ) : null}
+                        {adminSupportMessages.map((message, messageIndex) => (
+                          <View key={message.message_id || messageIndex} style={{ padding: 11, marginBottom: 8, borderRadius: 10, backgroundColor: message.is_staff ? '#193B3A' : C.card, borderWidth: 1, borderColor: message.is_staff ? C.green : C.border }}>
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                              <Text style={{ color: message.is_staff ? C.green : C.white, fontSize: 11, fontWeight: '900' }}>
+                                {message.sender_name || (message.is_staff ? 'Equipe MUVORA' : 'Usuário')}
+                                {message.is_staff ? ' · Equipe' : ' · Cliente'}
+                              </Text>
+                              <Text style={styles.orderInfo}>{adminDisplayValue(message.created_at)}</Text>
+                            </View>
+                            <Text style={{ color: C.white, fontSize: 12, lineHeight: 19, marginTop: 7 }}>{message.message || 'Mensagem sem conteúdo.'}</Text>
+                          </View>
+                        ))}
+                        <>Atualize a conversa e responda diretamente ao cliente.
+                         <Pressable onPress={() => refreshAdminSupportMessages(record.ticket_id)} disabled={adminSupportMessagesLoading} style={{ alignSelf: 'flex-start', marginTop: 8, paddingVertical: 8, paddingHorizontal: 11, borderRadius: 8, borderWidth: 1, borderColor: C.border }}>
+                           <Text style={{ color: C.white, fontWeight: '700', fontSize: 11 }}>{adminSupportMessagesLoading ? 'Atualizando...' : 'Atualizar conversa'}</Text>
+                         </Pressable>
+                         <TextInput value={adminSupportReplyDraft} onChangeText={setAdminSupportReplyDraft} placeholder="Escreva uma resposta para o cliente..." placeholderTextColor={C.muted} multiline maxLength={5000}
+                           editable={!adminSupportReplySending && !['resolved', 'closed'].includes(String(record.ticket_status || '').toLowerCase())}
+                           style={{ minHeight: 88, marginTop: 12, padding: 11, borderRadius: 9, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, color: C.white, textAlignVertical: 'top', fontSize: 13 }} />
+                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 7 }}>
+                           <Text style={styles.noticeText}>{adminSupportReplyDraft.length}/5000 caracteres</Text>
+                           <Pressable onPress={() => sendAdminSupportReply(record.ticket_id)} disabled={adminSupportReplySending || !adminSupportReplyDraft.trim() || ['resolved', 'closed'].includes(String(record.ticket_status || '').toLowerCase())} style={{ paddingVertical: 10, paddingHorizontal: 14, borderRadius: 9, backgroundColor: C.green, opacity: adminSupportReplySending || !adminSupportReplyDraft.trim() || ['resolved', 'closed'].includes(String(record.ticket_status || '').toLowerCase()) ? 0.5 : 1 }}>
+                             <Text style={{ color: '#101820', fontWeight: '900', fontSize: 12 }}>{adminSupportReplySending ? 'Enviando...' : 'Enviar resposta'}</Text>
+                           </Pressable>
+                         </View>
+                         {['resolved', 'closed'].includes(String(record.ticket_status || '').toLowerCase()) ? <Text style={styles.noticeText}>Este chamado está encerrado. Altere o status para reabrir antes de responder.</Text> : null}</>
+                      </View>
+                    )}
+                  </View>
+                )}
+                {adminSection === 'support' && !!record.ticket_id && (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 11 }}>
+                    {['open', 'in_progress', 'waiting_user', 'resolved', 'closed'].filter(status => status !== String(record.ticket_status || '').toLowerCase()).map(status => (
+                      <Pressable key={status} onPress={() => setAdminPendingAction({ id: record.ticket_id, status, kind: 'support' })} disabled={!!adminActionLoadingId} style={{ paddingVertical: 8, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: C.green, backgroundColor: C.darkGreen }}>
+                        <Text style={{ color: C.white, fontSize: 11, fontWeight: '800' }}>{adminStatusLabel(status)}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+                {adminPendingAction?.id === (record.report_id || record.store_id || record.campaign_id || record.subscription_id || record.ticket_id) && (
+                  <View style={{ marginTop: 12, padding: 12, backgroundColor: '#243640', borderColor: C.gold, borderWidth: 1, borderRadius: 10 }}>
+                    <Text style={{ color: C.white, fontWeight: '700', marginBottom: 6 }}>Confirmar alteração para: {adminStatusLabel(adminPendingAction.status)}</Text>
+                    <Text style={styles.orderInfo}>
+                      {adminPendingAction.kind === 'support' ? 'A alteração será registrada na auditoria administrativa.' : adminPendingAction.requiresPaidConfirmation
+                        ? 'A ativação só será aceita se o pagamento estiver confirmado.'
+                        : 'Esta ação será registrada na auditoria administrativa.'}
+                    </Text>
+                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                      <Pressable onPress={() => setAdminPendingAction(null)} disabled={!!adminActionLoadingId} style={{ padding: 10, borderRadius: 8, backgroundColor: C.card }}>
+                        <Text style={{ color: C.white, fontWeight: '700' }}>Voltar</Text>
+                      </Pressable>
+                      <Pressable onPress={() => adminPendingAction.kind === 'support' ? executeAdminSupportStatusChange(adminPendingAction) : executeAdminStatusChange(adminPendingAction)} disabled={!!adminActionLoadingId} style={{ padding: 10, borderRadius: 8, backgroundColor: C.green }}>
+                        <Text style={{ color: '#101820', fontWeight: '800' }}>{adminActionLoadingId === adminPendingAction.id ? 'Salvando...' : 'Confirmar alteração'}</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                )}
+                {adminAvailableStatusActions(record).length > 0 && (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 10, gap: 8 }}>
+                    {adminAvailableStatusActions(record).map(action => (
+                      <Pressable
+                        key={action.status}
+                        onPress={() => confirmAdminStatusChange(action)}
+                        disabled={!!adminActionLoadingId}
+                        style={{ backgroundColor: C.darkGreen, borderColor: C.green, borderWidth: 1, borderRadius: 9, paddingVertical: 9, paddingHorizontal: 12, opacity: adminActionLoadingId === action.id ? 0.55 : 1 }}
+                      >
+                        <Text style={{ color: C.white, fontWeight: '700', fontSize: 12 }}>
+                          {adminActionLoadingId === action.id ? 'Salvando...' : adminStatusLabel(action.status)}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+                {['campaigns', 'subscriptions'].includes(adminSection) &&
+                  (record.payment_status !== 'paid') ? (
+                    <Text style={[styles.noticeText, { marginTop: 8 }]}>Ativação bloqueada até a confirmação do pagamento.</Text>
+                  ) : null}
+              </View>
+            ))}
+          </>
+        )}
 
-            {renderAdMedia(ad, true)}
-
-            <Text style={styles.myAdPlan}>Plano: {ad.plan || 'Não informado'}</Text>
-            <Text style={styles.myAdStatus}>Situação: {ad.status}</Text>
-
-            <View style={styles.adminActions}>
-              <Pressable
-                style={styles.adminApprove}
-                onPress={() => updateAdStatus(ad.id, 'Aprovado (local)')}
-              >
-                <Text style={styles.adminActionText}>Aprovar localmente</Text>
-              </Pressable>
-              <Pressable
-                style={styles.adminReject}
-                onPress={() => updateAdStatus(ad.id, 'Reprovado (local)')}
-              >
-                <Text style={styles.adminActionText}>Reprovar</Text>
-              </Pressable>
-              <Pressable
-                style={styles.adminSuspend}
-                onPress={() => updateAdStatus(ad.id, 'Suspenso (local)')}
-              >
-                <Text style={styles.adminActionText}>Suspender</Text>
-              </Pressable>
-            </View>
-          </View>
-        ))}
-
-        <Pressable style={styles.secondaryButton} onPress={goHome}>
-          <Text style={styles.secondaryButtonText}>Voltar para a MUVORA</Text>
-        </Pressable>
+        <Text style={styles.sectionTitle}>Status dos dados</Text>
+        <View style={styles.adminAdCard}>
+          <Text style={styles.groupName}>Conexão administrativa</Text>
+          <Text style={styles.orderInfo}>Autorização: {adminAuthorized ? 'Validada' : 'Não validada'}</Text>
+          <Text style={styles.orderInfo}>Origem dos indicadores: Supabase</Text>
+          <Text style={styles.orderInfo}>Atualização: manual pelo botão acima</Text>
+          <Text style={styles.orderInfo}>Gerenciamento de alterações: será habilitado por módulo após validação individual.</Text>
+        </View>
       </>
     );
   }
+
 
   function renderFavorites() {
     const saved = products.filter(p => favorites.includes(p.id));
@@ -6002,20 +6467,34 @@ async function handleLogoPress() {
       const mimeType = String(photo.mimeType || 'image/jpeg').toLowerCase();
       const extension = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg';
       const imageBytes = base64ToUint8Array(photo.base64);
-      const filePath = `${authUser.id}/avatar-${Date.now()}.${extension}`;
+      const filePath = `${authUser.id}/avatar-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
       const { error: uploadError } = await supabase.storage
         .from('muvora-profile-photos')
-        .upload(filePath, imageBytes.buffer, { contentType: mimeType, upsert: true });
+        .upload(filePath, imageBytes.buffer, { contentType: mimeType, upsert: false });
       if (uploadError) throw uploadError;
       const { data: publicData } = supabase.storage
         .from('muvora-profile-photos').getPublicUrl(filePath);
       const avatarUrl = `${publicData.publicUrl}?v=${Date.now()}`;
+      const previousAvatarUrl = profileData.avatar_url || '';
       const { error: saveError } = await supabase.from('profiles').upsert({
         id: authUser.id, full_name: profileData.full_name || '',
         phone: profileData.phone || '', avatar_url: avatarUrl
       }, { onConflict: 'id' });
-      if (saveError) throw saveError;
+      if (saveError) {
+        await supabase.storage.from('muvora-profile-photos').remove([filePath]).catch(() => {});
+        throw saveError;
+      }
       setProfileData(old => ({ ...old, avatar_url: avatarUrl }));
+      const bucketMarker = '/muvora-profile-photos/';
+      const markerIndex = previousAvatarUrl.indexOf(bucketMarker);
+      if (markerIndex >= 0) {
+        const previousPath = decodeURIComponent(previousAvatarUrl.slice(markerIndex + bucketMarker.length).split('?')[0]);
+        if (previousPath.startsWith(`${authUser.id}/`) && previousPath !== filePath) {
+          const { error: removeError } = await supabase.storage
+            .from('muvora-profile-photos').remove([previousPath]);
+          if (removeError) console.warn('Não foi possível remover a foto de perfil anterior:', removeError.message);
+        }
+      }
       Alert.alert('Foto atualizada', 'Sua foto de perfil foi salva.');
     } catch (error) {
       Alert.alert('Não foi possível atualizar a foto', error?.message || 'Tente novamente.');
@@ -6561,8 +7040,8 @@ async function handleLogoPress() {
         missing.length ? 'Localização parcial' : 'Localização encontrada',
         (formattedAddress || 'Endereço identificado pelo GPS.') +
           (missing.length
-            ? `\\n\\nNão foi possível identificar: ${missing.join(', ')}. Complete os campos que faltarem.`
-            : '\\n\\nEndereço preenchido. Confira os dados antes de cadastrar.')
+            ? `\n\nNão foi possível identificar: ${missing.join(', ')}. Complete os campos que faltarem.`
+            : '\n\nEndereço preenchido. Confira os dados antes de cadastrar.')
       );
     } catch (error) {
       Alert.alert('Não foi possível localizar', error?.message || 'Ative o GPS e tente novamente.');
@@ -6595,6 +7074,13 @@ async function handleLogoPress() {
           postal_code: businessForm.postal_code.trim() || null,
           gps_latitude: businessForm.gps_latitude,
           gps_longitude: businessForm.gps_longitude,
+          timezone: (() => {
+            try {
+              return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Porto_Velho';
+            } catch (error) {
+              return 'America/Porto_Velho';
+            }
+          })(),
           city: businessForm.city.trim(),
           state: businessForm.state.trim().toUpperCase(),
           description: businessForm.description.trim() || null,
@@ -6949,13 +7435,46 @@ async function handleLogoPress() {
   }
 
   async function deleteBusinessRow(table, id, setter) {
+    if (!selectedBusiness?.id || !id) {
+      const message = 'Não foi possível identificar o registro ou o negócio.';
+      if (Platform.OS === 'web') globalThis.alert?.(message);
+      else Alert.alert('Erro', message);
+      return;
+    }
+
+    const performDelete = async () => {
+      try {
+        const { data, error } = await supabase
+          .from(table)
+          .delete()
+          .eq('id', id)
+          .eq('store_id', selectedBusiness.id)
+          .select('id');
+
+        if (error) throw error;
+        if (!data || data.length === 0) {
+          throw new Error('O banco não confirmou a exclusão. Atualize a página e tente novamente.');
+        }
+
+        setter(current => current.filter(item => String(item.id) !== String(id)));
+      } catch (error) {
+        const message = error?.message || 'Não foi possível remover este registro.';
+        if (Platform.OS === 'web') globalThis.alert?.('Erro ao excluir: ' + message);
+        else Alert.alert('Erro ao excluir', message);
+      }
+    };
+
+    // Alert.alert não abre de forma confiável na versão web.
+    if (Platform.OS === 'web') {
+      if (typeof globalThis.confirm === 'function' &&
+          !globalThis.confirm('Deseja realmente remover este registro?')) return;
+      await performDelete();
+      return;
+    }
+
     Alert.alert('Confirmar exclusão', 'Deseja realmente remover este registro?', [
       { text: 'Cancelar', style: 'cancel' },
-      { text: 'Remover', style: 'destructive', onPress: async () => {
-        const { error } = await supabase.from(table).delete().eq('id', id).eq('store_id', selectedBusiness.id);
-        if (error) Alert.alert('Erro', error.message);
-        else setter(current => current.filter(item => item.id !== id));
-      }}
+      { text: 'Remover', style: 'destructive', onPress: performDelete }
     ]);
   }
 
@@ -7420,7 +7939,7 @@ console.log('CARREGAMENTO:', authLoading);
           <Pressable
             onPress={handleGoogleLogin}
             disabled={authLoading}
-            style={{ backgroundColor: '#FFFFFF', padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 14, opacity: authLoading ? 0.6 : 1, borderWidth: 1, borderColor: '#D7DDE2' }}
+            style={{ backgroundColor: '#FFFFFF', padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 14, opacity: authLoading ? 0.55 : 1, borderWidth: 1, borderColor: '#D7DDE2' }}
           >
             <Text style={{ color: '#202124', fontWeight: '800', fontSize: 15 }}>G  Continuar com Google</Text>
           </Pressable>

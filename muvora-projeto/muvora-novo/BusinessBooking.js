@@ -11,12 +11,21 @@ const COLORS = {
   darkGreen: '#16443F', red: '#FF9EAA'
 };
 
-function localDateInPortoVelho() {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Porto_Velho', year: 'numeric', month: '2-digit', day: '2-digit'
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return values.year + '-' + values.month + '-' + values.day;
+function localDateInTimezone(timeZone = 'America/Porto_Velho') {
+  let safeTimeZone = timeZone || 'America/Porto_Velho';
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: safeTimeZone, year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date());
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return values.year + '-' + values.month + '-' + values.day;
+  } catch (error) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Porto_Velho', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date());
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return values.year + '-' + values.month + '-' + values.day;
+  }
 }
 
 function formatDateBR(isoDate) {
@@ -49,11 +58,12 @@ export default function BusinessBooking({ slug }) {
   const [store, setStore] = useState(null);
   const [services, setServices] = useState([]);
   const [staff, setStaff] = useState([]);
-  const [date, setDate] = useState(localDateInPortoVelho);
-  const [dateInput, setDateInput] = useState(formatDateBR(localDateInPortoVelho()));
+  const [date, setDate] = useState(() => localDateInTimezone());
+  const [dateInput, setDateInput] = useState(() => formatDateBR(localDateInTimezone()));
   const [serviceId, setServiceId] = useState('');
   const [staffId, setStaffId] = useState('');
   const [slots, setSlots] = useState([]);
+  const [reservedTimes, setReservedTimes] = useState([]);
   const [scheduleException, setScheduleException] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [customerName, setCustomerName] = useState('');
@@ -99,12 +109,14 @@ export default function BusinessBooking({ slug }) {
   useEffect(() => {
     if (!store?.id || store.status !== 'active' || !store.booking_enabled || !serviceId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       setSlots([]);
+      setReservedTimes([]);
       setScheduleException(null);
       setSelectedSlot(null);
       return;
     }
     if (staff.length && !staffId) {
       setSlots([]);
+      setReservedTimes([]);
       setScheduleException(null);
       setSelectedSlot(null);
       return;
@@ -112,18 +124,30 @@ export default function BusinessBooking({ slug }) {
     let alive = true;
     async function loadSlots() {
       setSlotsLoading(true);
+      setReservedTimes([]);
       setSelectedSlot(null);
       setError('');
       try {
-        const { data: exception, error: exceptionError } = await supabase
+        let exceptionQuery = supabase
           .from('business_schedule_exceptions')
-          .select('title,is_closed,opens_at,closes_at')
+          .select('staff_id,title,is_closed,opens_at,closes_at')
           .eq('store_id', store.id)
-          .eq('exception_date', date)
-          .is('staff_id', null)
-          .maybeSingle();
+          .eq('exception_date', date);
+        if (staffId) {
+          exceptionQuery = exceptionQuery.or(`staff_id.is.null,staff_id.eq.${staffId}`);
+        } else {
+          exceptionQuery = exceptionQuery.is('staff_id', null);
+        }
+        const { data: exceptions, error: exceptionError } = await exceptionQuery;
         if (exceptionError) throw exceptionError;
-        if (alive) setScheduleException(exception || null);
+        const exception = (exceptions || []).find(item => item.staff_id === staffId) ||
+          (exceptions || []).find(item => item.staff_id == null) || null;
+        const { data: bookedData, error: bookedError } = await supabase.rpc('get_public_business_booked_times', {
+          p_slug: slug, p_date: date, p_staff_id: staffId || null
+        });
+        if (bookedError) throw bookedError;
+        if (alive) setReservedTimes(bookedData || []);
+        if (alive) setScheduleException(exception);
         if (exception?.is_closed) {
           if (alive) setSlots([]);
           return;
@@ -143,7 +167,37 @@ export default function BusinessBooking({ slug }) {
     return () => { alive = false; };
   }, [store?.id, store?.status, store?.booking_enabled, slug, date, serviceId, staffId, staff.length]);
 
+  useEffect(() => {
+    if (!store?.id) return;
+    const businessLocalDate = localDateInTimezone(store.timezone || 'America/Porto_Velho');
+    setDate(businessLocalDate);
+    setDateInput(formatDateBR(businessLocalDate));
+    setSelectedSlot(null);
+  }, [store?.id, store?.timezone]);
+
   const selectedService = useMemo(() => services.find(item => item.id === serviceId), [services, serviceId]);
+  const displaySlots = useMemo(() => {
+    const merged = (slots || []).map(slot => {
+      const start = new Date(slot.slot_start).getTime();
+      const end = new Date(slot.slot_end || slot.slot_start).getTime();
+      const reserved = (reservedTimes || []).some(item => {
+        const reservedStart = new Date(item.starts_at).getTime();
+        const reservedEnd = new Date(item.ends_at).getTime();
+        return start < reservedEnd && end > reservedStart;
+      });
+      return { ...slot, isReserved: reserved };
+    });
+    (reservedTimes || []).forEach(item => {
+      const start = new Date(item.starts_at).getTime();
+      const exists = merged.some(slot => new Date(slot.slot_start).getTime() === start);
+      if (!exists) merged.push({
+        slot_start: item.starts_at,
+        slot_end: item.ends_at,
+        isReserved: true
+      });
+    });
+    return merged.sort((a, b) => new Date(a.slot_start) - new Date(b.slot_start));
+  }, [slots, reservedTimes]);
   const formatTime = value => {
     try {
       return new Date(value).toLocaleTimeString('pt-BR', {
@@ -177,6 +231,10 @@ export default function BusinessBooking({ slug }) {
       });
       if (bookingError) throw bookingError;
       setAppointmentId(String(data || ''));
+      setReservedTimes(current => [...current, {
+        starts_at: selectedSlot.slot_start,
+        ends_at: selectedSlot.slot_end
+      }].sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at)));
       setSelectedSlot(null);
       setSlots(current => current.filter(item => item.slot_start !== selectedSlot.slot_start));
     } catch (err) {
@@ -254,6 +312,7 @@ export default function BusinessBooking({ slug }) {
               } else {
                 setSelectedSlot(null);
                 setSlots([]);
+                setReservedTimes([]);
                 setScheduleException(null);
               }
             }}
@@ -267,6 +326,22 @@ export default function BusinessBooking({ slug }) {
               </View>
               <View style={styles.availableBadge}><View style={styles.availableDot} /><Text style={styles.availableBadgeText}>Livre</Text></View>
             </View>
+            {!!reservedTimes.length && !slotsLoading && <View style={styles.reservedCard}>
+              <View style={styles.reservedHeader}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.reservedTitle}>HORÁRIOS RESERVADOS</Text>
+                  <Text style={styles.reservedSubtitle}>Agenda real · sem exibir dados dos clientes</Text>
+                </View>
+                <View style={styles.reservedCount}><Text style={styles.reservedCountText}>{reservedTimes.length}</Text></View>
+              </View>
+              <View style={styles.reservedList}>
+                {reservedTimes.map((item, index) => <View key={item.starts_at + '-' + index} style={styles.reservedItem}>
+                  <Text style={styles.reservedTime}>{formatTime(item.starts_at)}</Text>
+                  <View style={styles.reservedTag}><Text style={styles.reservedTagText}>● Reservado</Text></View>
+                </View>)}
+              </View>
+              <Text style={styles.reservedFootnote}>Esses horários já estão ocupados e não podem ser selecionados.</Text>
+            </View>}
             {slotsLoading ? <View style={styles.center}><ActivityIndicator color={COLORS.green} /><Text style={styles.muted}>Buscando horários...</Text></View> :
               scheduleException?.is_closed ? <View style={styles.closedDayCard}>
                 <Text style={styles.closedDayEyebrow}>ESTABELECIMENTO FECHADO</Text>
@@ -274,9 +349,9 @@ export default function BusinessBooking({ slug }) {
                 <Text style={styles.closedDayText}>Não há horários de atendimento nesta data.</Text>
               </View> : slots.length ? <View style={styles.scheduleCard}>
                 {[
-                  { key: 'morning', title: 'MANHÃ', subtitle: 'Antes das 12h', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) < 12) },
-                  { key: 'afternoon', title: 'TARDE', subtitle: 'Das 12h às 17h59', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 12 && Number(formatTime(slot.slot_start).slice(0, 2)) < 18) },
-                  { key: 'evening', title: 'NOITE', subtitle: 'A partir das 18h', range: slots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 18) }
+                  { key: 'morning', title: 'MANHÃ', subtitle: 'Antes das 12h', range: displaySlots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) < 12) },
+                  { key: 'afternoon', title: 'TARDE', subtitle: 'Das 12h às 17h59', range: displaySlots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 12 && Number(formatTime(slot.slot_start).slice(0, 2)) < 18) },
+                  { key: 'evening', title: 'NOITE', subtitle: 'A partir das 18h', range: displaySlots.filter(slot => Number(formatTime(slot.slot_start).slice(0, 2)) >= 18) }
                 ].filter(group => group.key !== 'evening' || group.range.length > 0).map(group => (
                   <View key={group.key} style={[styles.timeGroup, styles['timeGroup_' + group.key]]}>
                     <View style={styles.timeGroupHeading}>
@@ -290,10 +365,13 @@ export default function BusinessBooking({ slug }) {
                     {group.range.length ? <View style={styles.slotGrid}>
                       {group.range.map(slot => {
                         const active = selectedSlot?.slot_start === slot.slot_start;
-                        return <Pressable key={slot.slot_start} onPress={() => setSelectedSlot(slot)}
-                          style={[styles.slot, active && styles.slotActive]}>
-                          <Text style={[styles.slotText, active && styles.slotTextActive]}>{formatTime(slot.slot_start)}</Text>
-                          {active && <Text style={styles.slotSelectedMark}>✓</Text>}
+                        const reserved = !!slot.isReserved;
+                        return <Pressable key={slot.slot_start} disabled={reserved} onPress={() => setSelectedSlot(slot)}
+                          style={[styles.slot, active && styles.slotActive, reserved && styles.slotReserved]}>
+                          <Text style={[styles.slotText, active && styles.slotTextActive, reserved && styles.slotReservedText]}>{formatTime(slot.slot_start)}</Text>
+                          {reserved
+                            ? <Text style={styles.slotReservedLabel}>Reservado</Text>
+                            : active && <Text style={styles.slotSelectedMark}>✓</Text>}
                         </Pressable>;
                       })}
                     </View> : <Text style={styles.emptyPeriod}>Nenhum horário disponível neste período.</Text>}
@@ -308,7 +386,7 @@ export default function BusinessBooking({ slug }) {
               <TextInput value={customerPhone} onChangeText={setCustomerPhone} keyboardType="phone-pad"
                 placeholder="WhatsApp com DDD" placeholderTextColor="#82909B" style={styles.input} />
               {selectedSlot && <View style={styles.infoBox}><Text style={styles.bodyCenter}>
-                {selectedService?.name} · {new Date(selectedSlot.slot_start).toLocaleDateString('pt-BR')} às {formatTime(selectedSlot.slot_start)}
+                {selectedService?.name} · {new Date(selectedSlot.slot_start).toLocaleDateString('pt-BR', { timeZone: store?.timezone || 'America/Porto_Velho' })} às {formatTime(selectedSlot.slot_start)}
               </Text></View>}
               <Pressable disabled={saving || !selectedSlot} onPress={confirmBooking}
                 style={[styles.primaryButton, (saving || !selectedSlot) && { opacity: 0.5 }]}>
@@ -349,6 +427,18 @@ const styles = StyleSheet.create({
   availableDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#69E5D4' },
   availableBadgeText: { color: '#C8FFF5', fontSize: 10, fontWeight: '900' },
   scheduleCard: { backgroundColor: COLORS.card, borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, padding: 14 },
+  reservedCard: { backgroundColor: '#30262B', borderWidth: 1, borderColor: '#80505A', borderRadius: 15, padding: 14, marginBottom: 12 },
+  reservedHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 11 },
+  reservedTitle: { color: '#FFD5DC', fontSize: 12, fontWeight: '900', letterSpacing: 1 },
+  reservedSubtitle: { color: '#C9AEB3', fontSize: 10, marginTop: 3 },
+  reservedCount: { minWidth: 28, height: 28, borderRadius: 14, backgroundColor: '#59353D', alignItems: 'center', justifyContent: 'center' },
+  reservedCountText: { color: '#FFD5DC', fontSize: 12, fontWeight: '900' },
+  reservedList: { gap: 7 },
+  reservedItem: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#3A2C31', borderRadius: 10, paddingVertical: 9, paddingHorizontal: 11 },
+  reservedTime: { color: COLORS.white, fontSize: 15, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  reservedTag: { backgroundColor: '#59353D', paddingVertical: 5, paddingHorizontal: 8, borderRadius: 8 },
+  reservedTagText: { color: '#FFC1CB', fontSize: 10, fontWeight: '900' },
+  reservedFootnote: { color: '#C9AEB3', fontSize: 10, marginTop: 9, lineHeight: 15 },
   timeGroup: { marginBottom: 15, padding: 12, borderRadius: 13, backgroundColor: '#172630', borderWidth: 1, borderColor: '#30434D' },
   timeGroup_morning: { borderLeftWidth: 4, borderLeftColor: '#E7B85C' },
   timeGroup_afternoon: { borderLeftWidth: 4, borderLeftColor: '#16B8A6' },
@@ -363,6 +453,9 @@ const styles = StyleSheet.create({
   slotGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
   slot: { minWidth: 83, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 13, paddingHorizontal: 13, borderRadius: 12, borderWidth: 1, borderColor: '#3B5964', backgroundColor: '#22343E' },
   slotActive: { borderColor: COLORS.green, backgroundColor: '#16443F', shadowColor: COLORS.green, shadowOpacity: 0.22, shadowRadius: 8, elevation: 3 },
+  slotReserved: { borderColor: '#80505A', backgroundColor: '#3A2C31', opacity: 0.9 },
+  slotReservedText: { color: '#D6B7BD' },
+  slotReservedLabel: { color: '#FFC1CB', fontSize: 10, fontWeight: '900' },
   slotText: { color: COLORS.white, fontSize: 15, fontWeight: '900', fontVariant: ['tabular-nums'] },
   slotTextActive: { color: '#69E5D4' },
   slotSelectedMark: { color: '#69E5D4', fontSize: 12, fontWeight: '900' },
