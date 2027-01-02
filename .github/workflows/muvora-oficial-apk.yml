@@ -5,6 +5,7 @@ on:
     branches:
       - main
     paths:
+      - ".github/workflows/muvora-oficial-apk.yml"
       - "muvora-projeto/muvora-novo/app.json"
       - "muvora-projeto/muvora-novo/eas.json"
       - "muvora-projeto/muvora-novo/package.json"
