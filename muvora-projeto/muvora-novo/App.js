@@ -362,18 +362,51 @@ const plans = [
 const subscriptionPlans = [
   {
     id: 'loja-essencial', name: 'Loja Essencial',
-    audience: 'Pequenos negócios', monthlyPrice: 39.90,
-    features: ['Perfil comercial', 'Vitrine de produtos', 'Presença no Marketplace']
+    audience: 'Para autônomos e pequenos negócios',
+    monthlyPrice: 39.90, annualPrice: 399.00,
+    monthlyPlanId: '6c2d394c-5e00-4407-bccc-ec90f982bd7f',
+    annualPlanId: '040731fe-642c-4ab5-a3e8-2e8748d68c23',
+    highlight: 'Sua presença profissional na MUVORA',
+    features: [
+      'Página pública do negócio com nome, descrição e logomarca',
+      'Endereço, cidade, horário e WhatsApp de contato',
+      'Vitrine para apresentar produtos e serviços',
+      'Cadastro de serviços com preço e duração',
+      'Link público para divulgar seu negócio',
+      'Painel para editar as informações comerciais'
+    ]
   },
   {
     id: 'loja-pro', name: 'Loja Pro',
-    audience: 'Lojas em crescimento', monthlyPrice: 79.90,
-    features: ['Benefícios Essencial', 'Mais recursos de divulgação', 'Vitrine ampliada']
+    audience: 'Para negócios que querem organizar atendimentos',
+    monthlyPrice: 79.90, annualPrice: 799.00,
+    monthlyPlanId: 'ab704fe6-aa9e-4ceb-b7f0-67be3b6c78ea',
+    annualPlanId: 'd7c07c25-1db7-4533-b9cd-40aae3c3d358',
+    highlight: 'Mais organização para atender e crescer',
+    features: [
+      'Todos os recursos do Loja Essencial',
+      'Página pública de agendamento online',
+      'Link de agendamento para compartilhar com clientes',
+      'Configuração de horários e intervalos',
+      'Controle de reservas e solicitações de atendimento',
+      'Bloqueio de horários e datas especiais'
+    ]
   },
   {
     id: 'empresa', name: 'Empresa',
-    audience: 'Empresas e operações maiores', monthlyPrice: 149.90,
-    features: ['Benefícios Pro', 'Recursos empresariais', 'Mais possibilidades de gestão']
+    audience: 'Para empresas com equipe e operação maior',
+    monthlyPrice: 149.90, annualPrice: 1499.00,
+    monthlyPlanId: '07c3d1aa-fe20-45bd-8ba9-c12db6041730',
+    annualPlanId: '66d943ac-c8bd-4ba1-8eff-d35cf10f7f83',
+    highlight: 'Gestão mais completa da operação',
+    features: [
+      'Todos os recursos do Loja Pro',
+      'Cadastro e organização de profissionais da equipe',
+      'Agenda por profissional',
+      'Cadastro e controle de produtos em estoque',
+      'Registro de quantidades, preços e limite mínimo',
+      'Aviso visual de estoque baixo no painel'
+    ]
   }
 ];
 
@@ -2851,7 +2884,8 @@ async function handleLogoPress() {
       name: plan.name,
       description: `${plan.audience} · ${plan.period}`,
       price: plan.price,
-      subscriptionId: plan.id
+      subscriptionId: plan.id,
+      storeSubscriptionId: plan.storeSubscriptionId || null
     });
 
     setPaymentMethod('Pix');
@@ -5563,30 +5597,48 @@ async function handleLogoPress() {
           </Text>
         </View>
 
-        {subscriptionPlans.map(plan => (
-          <View style={styles.subscriptionCard} key={plan.id}>
-            <Text style={styles.subscriptionAudience}>{plan.audience}</Text>
-            <Text style={styles.subscriptionName}>{plan.name}</Text>
-
-            <View style={styles.subscriptionPriceRow}>
-              <Text style={styles.subscriptionPrice}>{plan.price}</Text>
-              <Text style={styles.subscriptionPeriod}>/ mês</Text>
-            </View>
-
-            {plan.features.map(feature => (
-              <Text style={styles.subscriptionFeature} key={feature}>
-                ✓ {feature}
-              </Text>
-            ))}
-
-            <Pressable
-              style={styles.primaryButton}
-              onPress={() => openSubscriptionCheckout(plan)}
-            >
-              <Text style={styles.primaryButtonText}>Selecionar plano</Text>
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 16, marginBottom: 12 }}>
+          {[
+            { id: 'monthly', label: 'Mensal' },
+            { id: 'annual', label: 'Anual · 2 meses grátis' }
+          ].map(option => (
+            <Pressable key={option.id} onPress={() => setBusinessBillingCycle(option.id)}
+              style={{ flex: 1, padding: 11, borderRadius: 12, borderWidth: 1, borderColor: businessBillingCycle === option.id ? C.green : C.border, backgroundColor: businessBillingCycle === option.id ? C.darkGreen : C.card }}>
+              <Text style={{ color: businessBillingCycle === option.id ? C.green : C.white, fontWeight: '900', fontSize: 12, textAlign: 'center' }}>{option.label}</Text>
             </Pressable>
-          </View>
-        ))}
+          ))}
+        </View>
+        {subscriptionPlans.map(plan => {
+          const annual = businessBillingCycle === 'annual';
+          const amount = annual ? plan.annualPrice : plan.monthlyPrice;
+          const priceLabel = amount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+          const monthlyEquivalent = (plan.annualPrice / 12).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+          return (
+            <View style={styles.subscriptionCard} key={plan.id}>
+              <Text style={styles.subscriptionAudience}>{plan.audience}</Text>
+              <Text style={styles.subscriptionName}>{plan.name}</Text>
+              <Text style={{ color: C.green, fontSize: 11, fontWeight: '800', marginTop: 7 }}>{plan.highlight}</Text>
+              <View style={styles.subscriptionPriceRow}>
+                <Text style={styles.subscriptionPrice}>{priceLabel}</Text>
+                <Text style={styles.subscriptionPeriod}>{annual ? '/ ano' : '/ mês'}</Text>
+              </View>
+              {annual && <Text style={{ color: C.gold, fontSize: 10, marginBottom: 8 }}>Equivale a {monthlyEquivalent}/mês · 2 meses grátis</Text>}
+              <Text style={{ color: C.white, fontSize: 11, fontWeight: '900', marginBottom: 4 }}>BENEFÍCIOS INCLUÍDOS</Text>
+              {plan.features.map(feature => <Text style={styles.subscriptionFeature} key={feature}>✓ {feature}</Text>)}
+              <Pressable style={styles.primaryButton}
+                onPress={() => {
+                  const formatted = amount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+                  openSubscriptionCheckout({
+                    ...plan,
+                    price: formatted,
+                    period: annual ? 'por ano · 12 meses (pague 10)' : 'por mês'
+                  });
+                }}>
+                <Text style={styles.primaryButtonText}>Selecionar plano</Text>
+              </Pressable>
+            </View>
+          );
+        })}
 
         <Pressable style={styles.secondaryButton} onPress={() => setPage('paymentHistory')}>
           <Text style={styles.secondaryButtonText}>Ver histórico de pedidos</Text>
@@ -6936,14 +6988,27 @@ async function handleLogoPress() {
       if (error) throw error;
       setSelectedBusiness(data);
       setMyBusinesses(current => [data, ...current]);
-      const amount = businessBillingCycle === 'annual'
-        ? Number((selectedBusinessPlan.monthlyPrice * 10).toFixed(2))
-        : selectedBusinessPlan.monthlyPrice;
+      const annual = businessBillingCycle === 'annual';
+      const amount = annual ? selectedBusinessPlan.annualPrice : selectedBusinessPlan.monthlyPrice;
+      const planId = annual ? selectedBusinessPlan.annualPlanId : selectedBusinessPlan.monthlyPlanId;
+      const { data: subscriptionRecord, error: subscriptionError } = await supabase
+        .from('store_subscriptions')
+        .insert({
+          store_id: data.id,
+          owner_id: authUser.id,
+          plan_id: planId,
+          status: 'pending',
+          payment_status: 'pending'
+        })
+        .select('id')
+        .single();
+      if (subscriptionError) throw subscriptionError;
       const formattedPrice = amount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
       openSubscriptionCheckout({
         ...selectedBusinessPlan,
         price: formattedPrice,
-        period: businessBillingCycle === 'annual' ? 'por ano · 12 meses (pague 10)' : 'por mês'
+        period: annual ? 'por ano · 12 meses (pague 10)' : 'por mês',
+        storeSubscriptionId: subscriptionRecord.id
       });
     } catch (error) {
       Alert.alert('Não foi possível cadastrar', error.message || 'Verifique os dados e tente novamente.');
@@ -7018,22 +7083,28 @@ async function handleLogoPress() {
           ))}
         </View>
         {subscriptionPlans.map(plan => {
-          const annualPrice = Number((plan.monthlyPrice * 10).toFixed(2));
-          const shownPrice = businessBillingCycle === 'annual' ? annualPrice : plan.monthlyPrice;
+          const shownPrice = businessBillingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
           const priceLabel = shownPrice.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+          const monthlyEquivalent = (plan.annualPrice / 12).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
           return (
             <Pressable key={plan.id} onPress={() => setSelectedBusinessPlan(plan)}
-              style={{ backgroundColor: selectedBusinessPlan.id === plan.id ? C.darkGreen : C.card, borderWidth: selectedBusinessPlan.id === plan.id ? 2 : 1, borderColor: selectedBusinessPlan.id === plan.id ? C.green : C.border, borderRadius: 14, padding: 14, marginBottom: 10 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              style={{ backgroundColor: selectedBusinessPlan.id === plan.id ? C.darkGreen : C.card, borderWidth: selectedBusinessPlan.id === plan.id ? 2 : 1, borderColor: selectedBusinessPlan.id === plan.id ? C.green : C.border, borderRadius: 14, padding: 15, marginBottom: 12 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ color: C.white, fontWeight: '900', fontSize: 16 }}>{plan.name}</Text>
-                  <Text style={{ color: C.muted, fontSize: 11, marginTop: 3 }}>{plan.audience}</Text>
+                  <Text style={{ color: C.white, fontWeight: '900', fontSize: 17 }}>{plan.name}</Text>
+                  <Text style={{ color: C.muted, fontSize: 11, marginTop: 4 }}>{plan.audience}</Text>
                 </View>
-                <Text style={{ color: C.green, fontSize: 17, fontWeight: '900' }}>{priceLabel}</Text>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={{ color: C.green, fontSize: 18, fontWeight: '900' }}>{priceLabel}</Text>
+                  <Text style={{ color: C.muted, fontSize: 10 }}>{businessBillingCycle === 'annual' ? 'por ano' : 'por mês'}</Text>
+                </View>
               </View>
-              <Text style={{ color: C.muted, fontSize: 11, marginTop: 3 }}>{businessBillingCycle === 'annual' ? 'por ano · equivalente a 10 mensalidades' : 'por mês'}</Text>
-              {plan.features.map(feature => <Text key={feature} style={{ color: C.white, fontSize: 11, marginTop: 6 }}>✓ {feature}</Text>)}
-              <Text style={{ color: selectedBusinessPlan.id === plan.id ? C.green : C.muted, fontSize: 11, fontWeight: '900', marginTop: 9 }}>{selectedBusinessPlan.id === plan.id ? '✓ PLANO SELECIONADO' : 'Toque para selecionar'}</Text>
+              <Text style={{ color: C.green, fontSize: 11, fontWeight: '800', marginTop: 10 }}>{plan.highlight}</Text>
+              {businessBillingCycle === 'annual' && <Text style={{ color: C.gold, fontSize: 10, marginTop: 4 }}>Equivale a {monthlyEquivalent}/mês · 2 meses grátis</Text>}
+              <View style={{ height: 1, backgroundColor: C.border, marginVertical: 11 }} />
+              <Text style={{ color: C.white, fontSize: 11, fontWeight: '900', marginBottom: 3 }}>BENEFÍCIOS INCLUÍDOS</Text>
+              {plan.features.map(feature => <Text key={feature} style={{ color: C.white, fontSize: 11, lineHeight: 17, marginTop: 5 }}>✓ {feature}</Text>)}
+              <Text style={{ color: selectedBusinessPlan.id === plan.id ? C.green : C.muted, fontSize: 11, fontWeight: '900', marginTop: 12 }}>{selectedBusinessPlan.id === plan.id ? '✓ PLANO SELECIONADO' : 'Toque para selecionar'}</Text>
             </Pressable>
           );
         })}
