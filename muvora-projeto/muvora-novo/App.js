@@ -368,7 +368,7 @@ const subscriptionPlans = [
     annualPlanId: '040731fe-642c-4ab5-a3e8-2e8748d68c23',
     highlight: 'Sua presença profissional na MUVORA',
     features: [
-      'Página pública do negócio com nome, descrição e logomarca',
+      'Perfil comercial com nome, descrição e logomarca',
       'Endereço, cidade, horário e WhatsApp de contato',
       'Vitrine para apresentar produtos e serviços',
       'Cadastro de serviços com preço e duração',
