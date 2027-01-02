@@ -1,0 +1,74 @@
+name: MUVORA - Sincronizar Web oficial após validar o teste estável
+
+on:
+  push:
+    branches:
+      - teste-muvora-negocios
+    paths:
+      - "muvora-projeto/muvora-novo/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: muvora-web-production-sync
+  cancel-in-progress: false
+
+jobs:
+  validate-and-promote:
+    name: Validar Web e sincronizar produção
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar ambiente estável de teste
+        uses: actions/checkout@v4
+        with:
+          ref: teste-muvora-negocios
+          path: source
+
+      - name: Baixar MUVORA Web oficial
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: production
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: source/muvora-projeto/muvora-novo/package-lock.json
+
+      - name: Instalar dependências do teste
+        working-directory: source/muvora-projeto/muvora-novo
+        run: npm ci --no-audit --no-fund
+
+      - name: Validar compilação Web do teste
+        working-directory: source/muvora-projeto/muvora-novo
+        run: npx expo export --platform web
+
+      - name: Espelhar todos os arquivos funcionais do aplicativo
+        run: |
+          rsync -a --delete \
+            --exclude='/app.json' \
+            --exclude='/eas.json' \
+            --exclude='/node_modules/' \
+            --exclude='/dist/' \
+            source/muvora-projeto/muvora-novo/ \
+            production/muvora-projeto/muvora-novo/
+
+      - name: Publicar sincronização na branch oficial
+        working-directory: production
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then
+            echo "O MUVORA Web já está sincronizado com o teste estável."
+            exit 0
+          fi
+          git add -A
+          git commit -m "Sincronizar MUVORA Web com teste estável"
+          git push origin HEAD:main
